@@ -72,4 +72,8 @@ public class CourseAssignment extends LearningRecord {
 
     @Column(name = "request_hash", length = 64, nullable = false)
     private String requestHash;
+
+    /** Lộ trình tạo đợt giao này; null là đợt giao bằng tay. Đợt của lộ trình không sửa được ở Giao học. */
+    @Column(name = "path_id")
+    private Long pathId;
 }

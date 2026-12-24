@@ -298,6 +298,8 @@ public final class LearningViews {
         String status,
         Instant activatedAt,
         String idempotencyKey,
+        @Schema(description = "Lộ trình tạo đợt giao; null là giao bằng tay. Có giá trị thì đợt giao chỉ xem.")
+        Long pathId,
         Long rowVersion,
         Instant createTime,
         Instant updateTime) {

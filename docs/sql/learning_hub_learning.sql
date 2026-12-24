@@ -490,6 +490,7 @@ CREATE TABLE learning_hub.course_assignments (
     activated_at timestamptz,
     idempotency_key varchar(100) NOT NULL,
     request_hash varchar(64) NOT NULL,
+    path_id bigint,
     created_by varchar(20) NOT NULL,
     updated_by varchar(20) NOT NULL,
     row_version bigint NOT NULL DEFAULT 0,
@@ -513,6 +514,7 @@ COMMENT ON COLUMN learning_hub.course_assignments.status IS 'Thuộc tính statu
 COMMENT ON COLUMN learning_hub.course_assignments.activated_at IS 'Thuộc tính activatedAt; xem docs/api/LEARNING.md.';
 COMMENT ON COLUMN learning_hub.course_assignments.idempotency_key IS 'Thuộc tính idempotencyKey; xem docs/api/LEARNING.md.';
 COMMENT ON COLUMN learning_hub.course_assignments.request_hash IS 'Thuộc tính requestHash; xem docs/api/LEARNING.md.';
+COMMENT ON COLUMN learning_hub.course_assignments.path_id IS 'Lộ trình tạo đợt giao (learning_paths.path_id, ID logic không FK); NULL là giao bằng tay. Đợt có path_id chỉ xem ở Giao học, hạn nằm ở từng người nhận.';
 COMMENT ON COLUMN learning_hub.course_assignments.created_by IS 'Mã cán bộ tạo bản ghi.';
 COMMENT ON COLUMN learning_hub.course_assignments.updated_by IS 'Mã cán bộ cập nhật gần nhất.';
 COMMENT ON COLUMN learning_hub.course_assignments.row_version IS 'Optimistic locking chống ghi đè thay đổi.';
@@ -1108,6 +1110,8 @@ CREATE INDEX ix_lrn_course_shares_1 ON learning_hub.course_shares (org_id, statu
 CREATE INDEX ix_lrn_course_shares_2 ON learning_hub.course_shares (course_id);
 CREATE INDEX ix_lrn_course_assignments_1 ON learning_hub.course_assignments (course_id, status);
 CREATE INDEX ix_lrn_course_assignments_2 ON learning_hub.course_assignments (assigned_by, idempotency_key);
+CREATE UNIQUE INDEX uq_course_assignments_path ON learning_hub.course_assignments (path_id, course_id, revision_id)
+    WHERE path_id IS NOT NULL;
 CREATE INDEX ix_lrn_assignment_targets_1 ON learning_hub.assignment_targets (assignment_id);
 CREATE INDEX ix_lrn_assignment_recipients_1 ON learning_hub.assignment_recipients (assignment_id, status, user_id);
 CREATE INDEX ix_lrn_assignment_recipients_2 ON learning_hub.assignment_recipients (enrollment_id, status);
