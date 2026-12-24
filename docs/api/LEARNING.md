@@ -907,6 +907,33 @@ Ví dụ `GET /me/learning/certificates/12` (phần `data`):
 
 Lỗi (`status = ERROR`, HTTP 200): `{ "messageCode": "LEARNING-NOT_FOUND", "data": null }`.
 
+### Lộ trình học
+
+Học viên (`COURSE_LEARNING`) xem các lộ trình đã phát hành của **đúng đơn vị mình**. Chỉ đọc: mở lộ trình không tạo
+lượt giao hay lần học. Lộ trình không chặn khóa nào; chặng `locked` chỉ là thứ tự gợi ý.
+
+| API | Trách nhiệm |
+|---|---|
+| GET `/me/learning/paths` | Danh sách `{pathId, name, audience, state, requiredDone, requiredTotal, currentStageName}` |
+| GET `/me/learning/paths/{pathId}` | Các chặng và khóa theo thứ tự, kèm `nextCourseId` |
+
+Quy tắc, đều do backend tính:
+
+- **Khóa** `completed` khi có ít nhất một lần học đã hoàn thành, ở bất kỳ phiên bản hay lần học nào; đang học lại không
+  làm mất trạng thái này.
+- **Chặng** `completed` khi mọi khóa `required` hoàn thành; chặng chưa xong đầu tiên là `open`, các chặng chưa xong sau
+  đó là `locked`. `required` là của lộ trình, không phải `defaultRequirement` của khóa.
+- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên sau chặng `open`. `dueDays` là số ngày dự kiến, không phải hạn.
+- `action` là `study` (đã có lần học hoặc lượt giao mở được), `enroll` (được tự đăng ký) hoặc `null`. Khi `null`,
+  `blockedReason` là `awaiting_assignment`, `not_started_yet` hoặc `unavailable`. Điều kiện phải khớp với bước mở khóa
+  và tự đăng ký trong `LearningAssignmentService`: đổi một bên thì đổi cả `LearningPathRepository`.
+- `nextCourseId` lấy trong chặng `open`: khóa bắt buộc trước, đang học trước, rồi theo thứ tự; `null` khi chưa khóa nào
+  mở được.
+- Lộ trình nháp, lưu trữ, của đơn vị khác hoặc không tồn tại đều trả `LEARNING-NOT_FOUND`.
+
+Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Chưa có màn quản trị: nạp, phát hành và
+gỡ lộ trình bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
+
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 
 | ID | Xử lý hiện tại / giới hạn |
