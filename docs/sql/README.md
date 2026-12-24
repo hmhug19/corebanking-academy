@@ -66,7 +66,7 @@ Thứ tự `scripts/local-db-init.sh` chạy, mỗi file một lần với `ON_E
 | # | File | Ghi chú |
 |---|---|---|
 | 1 | `learning_hub_identity.sql` | Schema, 7 tài khoản demo, RBAC |
-| 2 | `learning_hub_learning.sql` | 30 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`) |
+| 2 | `learning_hub_learning.sql` | 41 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`, `learning_paths`) |
 | 2a | `upgrade/2026-11-09-chat-room-games.sql` | Ví token, lịch sử Trên/Dưới, bàn Caro 50×50 và trigger cộng token từ XP mới |
 | 3 | `learning_hub_media_progress.sql` | Extension media/tiến độ |
 | 4 | `learning_hub_assessment.sql` | Quiz Engine; cần Identity + Learning, nằm trước Knowledge/Community |
@@ -172,6 +172,7 @@ Chạy toàn bộ file với `-v ON_ERROR_STOP=1`, mật khẩu qua `PGPASSWORD`
 | `2026-11-03-lesson-notes.sql` | Bảng `lesson_notes` và `lesson_bookmarks` (ghi chú và đánh dấu riêng của học viên trên trang PDF hoặc giây video; xóa mềm, có CHECK nhất quán của neo, không FK, không UNIQUE) cùng hai index một phần; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu bảng | `2026-11-03-lesson-notes.rollback.sql` in số dòng của hai bảng rồi xóa index và bảng, mất mọi ghi chú và đánh dấu |
 | `2026-11-04-lesson-feedback.sql` | Bảng `lesson_feedback` (đánh giá sao, nhận xét công khai, câu hỏi giảng viên và báo nội dung của học viên trên một bài học; `status` chỉ có với câu hỏi và báo nội dung; xóa mềm, có CHECK về nội dung, trạng thái và neo, không FK, không UNIQUE) cùng hai index một phần; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu bảng | `2026-11-04-lesson-feedback.rollback.sql` in số dòng của bảng rồi xóa index và bảng, mất mọi phản hồi |
 | `2026-11-03-lesson-player-modes.sql` | Hai cột `jsonb` có thể NULL trên `lesson_blocks`: `video_chapters` (mốc) và `transcript` (đoạn transcript) của khối video; không FK, không UNIQUE; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột | `2026-11-03-lesson-player-modes.rollback.sql` in số khối đang có mốc hoặc transcript rồi xóa hai cột, mất dữ liệu đó |
+| `2026-12-24-learning-paths.sql` | Ba bảng `learning_paths`, `learning_path_stages`, `learning_path_courses` cho lộ trình học; chạy một lần, lần hai báo bảng đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: backend vẫn khởi động khi thiếu bảng nhưng API lộ trình trả `CORE-INTERNAL_ERROR` | `2026-12-24-learning-paths.rollback.sql` xóa ba bảng, mất mọi lộ trình; lần học và tiến độ giữ nguyên |
 
 ```bash
 psql -h <host> -U <user> -d <database> -v ON_ERROR_STOP=1 -f docs/sql/upgrade/2026-11-01-learner-quiz.sql
@@ -317,7 +318,7 @@ cho kiểm chứng vector. Hạ tầng S3/video/worker/crash đã kiểm local; 
 
 ## Bổ sung module Learning
 
-Backend hiện có thêm 46 API Learning và 30 bảng được định nghĩa tại
+Backend hiện có thêm 46 API Learning và 41 bảng được định nghĩa tại
 [learning_hub_learning.sql](learning_hub_learning.sql). Review và chạy file Learning **một lần sau Identity**
 trên môi trường được phép, trước khi chạy bản ứng dụng có entity Learning. File không có FK/REFERENCES,
 không seed/reset/cấp quyền và không sửa 8 bảng Identity. Không chạy lại trên schema đã có các bảng Learning;
@@ -333,6 +334,21 @@ snapshot đề, đáp án và cấp thêm lượt. Chạy **một lần sau Iden
 Assessment (ddl-auto=validate sẽ từ chối khởi động nếu thiếu bảng). Không FK/REFERENCES, không DROP, không seed; nhóm
 năng lực tạo qua API. Chưa chạy SQL lên DB server của ứng dụng. Contract: [ASSESSMENT.md](../api/ASSESSMENT.md).
 SQL Identity dưới đây vẫn là nguồn khởi tạo duy nhất của **cụm Identity**, không thay bằng SQL Learning.
+
+## Lộ trình học
+
+Chạy bằng `dev_user`, sau khi backup và diễn tập trên bản sao. Mã đơn vị và mã khóa nằm ở đầu mỗi file: đối chiếu với DB
+đích trước khi chạy, mặc định là mã của dữ liệu demo.
+
+1. `upgrade/2026-12-24-learning-paths.sql` rồi mới triển khai backend và frontend.
+2. [learning_path_newcomer_load.sql](learning_path_newcomer_load.sql): nạp lộ trình Người mới ở trạng thái **nháp**. Dừng
+   và không đổi gì khi thiếu hoặc lặp mã khóa, hoặc lộ trình đã có.
+3. [learning_path_newcomer_publish.sql](learning_path_newcomer_publish.sql): phát hành. Dừng và nêu tên khóa chưa xuất bản
+   hoặc đang ngừng; mỗi chặng phải có ít nhất một khóa bắt buộc.
+4. Giao các khóa bắt buộc cho học viên bằng chức năng Giao học hiện có; học viên không tự đăng ký được khóa bắt buộc.
+
+Gỡ riêng lộ trình này: [learning_path_newcomer_rollback.sql](learning_path_newcomer_rollback.sql). Khóa, lần học và tiến độ
+giữ nguyên. Với dữ liệu demo, `FE-DEMO-C6` cố ý là bản nháp có video lỗi nên bước 3 dừng ở khóa này.
 
 ## Bổ sung dữ liệu tổng hợp Dashboard và báo cáo
 

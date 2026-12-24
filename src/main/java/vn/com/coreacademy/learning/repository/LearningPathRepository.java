@@ -1,0 +1,145 @@
+package vn.com.coreacademy.learning.repository;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
+import vn.com.coreacademy.learning.constants.LearningCodes.AssignmentStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.CatalogStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.CourseStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
+import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
+import vn.com.coreacademy.learning.constants.LearningCodes.ShareStatus;
+
+/** Đọc lộ trình học đã phát hành và các dữ kiện về từng khóa của một học viên; quy tắc nằm ở LearningPathService. */
+@Repository
+@RequiredArgsConstructor
+public class LearningPathRepository {
+    private final EntityManager entityManager;
+
+    public record PathRow(Long pathId, String name, String description, String audience) {
+    }
+
+    public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays) {
+    }
+
+    /**
+     * Dữ kiện của một khóa trong lộ trình với một học viên.
+     *
+     * @param enrollmentId lần học hiện hành (chu kỳ lớn nhất chưa thu hồi); null khi chưa có
+     * @param completedOnce từng hoàn thành ở bất kỳ chu kỳ hoặc phiên bản nào
+     * @param courseAvailable khóa hoạt động và danh mục của bản học viên sẽ học còn xuất bản
+     * @param discoverable khóa của đơn vị học viên hoặc đang được chia sẻ cho đơn vị đó
+     * @param selfEnrollAllowed học viên tự học được theo nguồn khóa (đơn vị sở hữu hoặc chia sẻ cho tự đăng ký)
+     * @param optional yêu cầu mặc định của bản xuất bản là tự chọn
+     */
+    public record CourseRow(Long stageId, Long courseId, String title, boolean required, Long enrollmentId,
+                            String status, BigDecimal progressPercent, boolean completedOnce, Instant completedAt,
+                            boolean selfEnrolled, boolean assignedNow, boolean assignedLater,
+                            boolean courseAvailable, boolean discoverable, boolean selfEnrollAllowed,
+                            boolean optional) {
+    }
+
+    public List<PathRow> published(Long orgId) {
+        return rows(entityManager.createNativeQuery("""
+            select path_id, name, description, audience
+            from learning_hub.learning_paths
+            where owner_org_id = :org and status = :published
+            order by name, path_id
+            """, PathRow.class).setParameter("org", orgId).setParameter("published", PathStatus.PUBLISHED));
+    }
+
+    public List<StageRow> stages(Collection<Long> pathIds) {
+        return rows(entityManager.createNativeQuery("""
+            select stage_id, path_id, name, description, due_days
+            from learning_hub.learning_path_stages
+            where path_id in (:paths)
+            order by path_id, sort_no
+            """, StageRow.class).setParameter("paths", pathIds));
+    }
+
+    /**
+     * Mọi khóa của các lộ trình kèm dữ kiện của học viên, trong một truy vấn để số truy vấn không tăng theo số khóa.
+     * Các cột assigned, courseAvailable, discoverable và selfEnrollAllowed phải giữ cùng điều kiện với cổng học
+     * LearningAssignmentService.requireOwnEnrollment, selfEnroll và canDiscover: cổng đó xét từng khóa và báo bằng
+     * exception nên không gọi lặp ở đây được. Đổi cổng thì đổi cả truy vấn này.
+     */
+    public List<CourseRow> courses(Collection<Long> pathIds, String userId, Long orgId, Collection<Long> ancestorIds) {
+        return rows(entityManager.createNativeQuery("""
+            select pc.stage_id, pc.course_id, coalesce(published.title, c.code), pc.is_required,
+                   e.enrollment_id, e.status, e.progress_percent,
+                   coalesce(done.any_completed, false), done.first_completed,
+                   e.self_enrolled_at is not null,
+                   coalesce(assigned.started, false), coalesce(assigned.upcoming, false),
+                   c.lifecycle_status = :courseActive and coalesce(studied.state = :revisionPublished, false)
+                       and coalesce(p.status = :catalogPublished and f.status = :catalogPublished, false)
+                       and (studied.module_id is null or coalesce(m.status = :catalogPublished, false)),
+                   c.owner_org_id = :org or coalesce(share.any_share, false),
+                   c.owner_org_id = :org or coalesce(share.self_enroll, false),
+                   coalesce(published.default_requirement = :optional, false)
+            from learning_hub.learning_path_courses pc
+            join learning_hub.learning_path_stages st on st.stage_id = pc.stage_id
+            join learning_hub.courses c on c.course_id = pc.course_id
+            left join learning_hub.course_revisions published on published.revision_id = c.published_revision_id
+            left join lateral (
+                select x.enrollment_id, x.revision_id, x.status, x.progress_percent, x.self_enrolled_at
+                from learning_hub.course_enrollments x
+                where x.course_id = c.course_id and x.user_id = :user and x.status <> :withdrawn
+                order by x.cycle_no desc limit 1
+            ) e on true
+            left join lateral (
+                select min(x.completed_at) as first_completed, bool_or(true) as any_completed
+                from learning_hub.course_enrollments x
+                where x.course_id = c.course_id and x.user_id = :user and x.status = :completed
+            ) done on true
+            left join learning_hub.course_revisions studied
+                on studied.revision_id = coalesce(e.revision_id, c.published_revision_id)
+            left join learning_hub.training_programs p on p.program_id = studied.program_id
+            left join learning_hub.training_fields f on f.field_id = p.field_id
+            left join learning_hub.business_modules m on m.module_id = studied.module_id
+            left join lateral (
+                select bool_or(ar.effective_start_at <= current_timestamp) as started,
+                       bool_or(ar.effective_start_at > current_timestamp) as upcoming
+                from learning_hub.assignment_recipients ar
+                join learning_hub.course_assignments a on a.assignment_id = ar.assignment_id
+                    and a.status = :assignmentActive
+                where ar.enrollment_id = e.enrollment_id and ar.status = :recipientActive
+            ) assigned on true
+            left join lateral (
+                select bool_or(true) as any_share, bool_or(s.can_self_enroll) as self_enroll
+                from learning_hub.course_shares s
+                where s.course_id = c.course_id and s.status = :shareActive
+                  and (s.org_id = :org or (s.include_descendants and s.org_id in (:ancestors)))
+            ) share on true
+            where pc.path_id in (:paths)
+            order by pc.path_id, st.sort_no, pc.sort_no
+            """, CourseRow.class)
+            .setParameter("paths", pathIds)
+            .setParameter("user", userId)
+            .setParameter("org", orgId)
+            .setParameter("ancestors", ancestorIds.isEmpty() ? List.of(-1L) : ancestorIds)
+            .setParameter("withdrawn", ProgressStatus.WITHDRAWN)
+            .setParameter("completed", ProgressStatus.COMPLETED)
+            .setParameter("courseActive", CourseStatus.ACTIVE)
+            .setParameter("revisionPublished", RevisionState.PUBLISHED)
+            .setParameter("catalogPublished", CatalogStatus.PUBLISHED)
+            .setParameter("assignmentActive", AssignmentStatus.ACTIVE)
+            .setParameter("recipientActive", RecipientStatus.ACTIVE)
+            .setParameter("shareActive", ShareStatus.ACTIVE)
+            .setParameter("optional", Requirement.OPTIONAL));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> List<T> rows(Query query) {
+        return query.getResultList();
+    }
+}

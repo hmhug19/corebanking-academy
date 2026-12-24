@@ -37,6 +37,47 @@ public final class LearningCodes {
         }
     }
 
+    public static final class PathStatus {
+        public static final String DRAFT = "draft";
+        public static final String PUBLISHED = "published";
+        public static final String ARCHIVED = "archived";
+
+        private PathStatus() {
+        }
+    }
+
+    /** Trạng thái chặng tính cho một học viên; không lưu trong database. */
+    public static final class PathStageState {
+        public static final String LOCKED = "locked";
+        public static final String OPEN = "open";
+        public static final String COMPLETED = "completed";
+
+        private PathStageState() {
+        }
+    }
+
+    /** Việc học viên làm được ngay với một khóa trong lộ trình; null khi chưa làm được gì. */
+    public static final class PathCourseAction {
+        public static final String STUDY = "study";
+        public static final String ENROLL = "enroll";
+
+        private PathCourseAction() {
+        }
+    }
+
+    /** Lý do một khóa trong lộ trình chưa học được. */
+    public static final class PathCourseBlock {
+        /** Khóa chỉ đến với học viên qua giao học và học viên chưa được giao. */
+        public static final String AWAITING_ASSIGNMENT = "awaiting_assignment";
+        /** Đã được giao nhưng ngày bắt đầu còn ở tương lai. */
+        public static final String NOT_STARTED_YET = "not_started_yet";
+        /** Khóa tạm dừng, ngừng xuất bản, thôi chia sẻ hoặc nguồn học của học viên không còn hiệu lực. */
+        public static final String UNAVAILABLE = "unavailable";
+
+        private PathCourseBlock() {
+        }
+    }
+
     public static final class Requirement {
         public static final String MANDATORY = "mandatory";
         public static final String OPTIONAL = "optional";
