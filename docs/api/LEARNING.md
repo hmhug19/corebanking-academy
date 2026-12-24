@@ -985,7 +985,13 @@ màn hình, không cấp quyền.
   chặng đang mở đã hoàn thành thì ghi chặng xong và mở chặng kế tiếp với hạn riêng; chặng đã xong sẵn được ghi và đi qua
   trong cùng lượt; hết chặng thì thành viên `completed` và không bị xét lại. Quá hạn không chặn gì. Khóa đang tạm dừng hoặc
   chưa xuất bản giữ chặng lại; khi khóa dùng được, lượt sau giao với hạn của chặng. Chỉ người có việc cần làm mới được chọn.
-- Mỗi lượt có thay đổi ghi log `Learning path run finished added= opened= failed=`.
+- **Rời nhóm và trở lại**: cùng tác vụ đó chuyển người đang `active` mà hồ sơ đã sang nhóm hoặc đơn vị khác, hoặc không còn
+  nhóm, thành `left` và thu hồi như **Thu hồi** bên dưới; nhóm mới có lộ trình đang dùng thì họ là người mới ở đó, khóa đã xong
+  vẫn được tính. Tài khoản bị khóa hay nhóm ngưng hoạt động không phải là rời nhóm. Người `left` trở lại và đủ điều kiện học
+  thì `active`, giữ nguyên lúc mở và hạn của các chặng, kể cả khi lộ trình đã ngừng dùng; nếu nhóm đã có lộ trình mới đang
+  dùng thì họ theo lộ trình mới, trừ người có mặt từ trước (`existing`) ở lộ trình đó. Rời hay trở lại không đổi người
+  `existing`, `completed` và `withdrawn`.
+- Mỗi lượt có thay đổi ghi log `Learning path run finished added= returned= opened= stopped= failed=`.
 - Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
   (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
   mọi chức năng khác vẫn chạy.
@@ -1002,8 +1008,8 @@ màn hình, không cấp quyền.
 - `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
 - Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
 - Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`; tác vụ nền ghi
-  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED` với người thực hiện `SYSTEM`. Giao thêm ghi hai mã đó với mã cán bộ
-  của người giao; thu hồi ghi `LEARNING_PATH_MEMBER_STOPPED` và `LEARNING_ASSIGNMENT_REVOKED`. Nhóm có lộ trình không xóa được.
+  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED`, hoặc hai mã của thu hồi khi người học rời nhóm, với người thực
+  hiện `SYSTEM`. Giao thêm ghi hai mã đầu với mã cán bộ của người giao; thu hồi ghi `LEARNING_PATH_MEMBER_STOPPED` và `LEARNING_ASSIGNMENT_REVOKED`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

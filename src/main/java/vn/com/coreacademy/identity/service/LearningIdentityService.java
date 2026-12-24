@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
@@ -51,6 +52,12 @@ public class LearningIdentityService {
         var user = users.findById(id).filter(u -> u.getStatus() == UserStatus.ACTIVE)
             .orElseThrow(() -> new BusinessException(ResponseCode.RESOURCE_NOT_FOUND));
         return new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId());
+    }
+
+    /** Hồ sơ của một tài khoản ở bất kỳ trạng thái nào; dùng khi cần biết nơi làm việc chứ không phải quyền học. */
+    public Optional<Person> person(String id) {
+        return users.findById(id)
+            .map(user -> new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()));
     }
 
     /**

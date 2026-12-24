@@ -56,6 +56,7 @@ public class LearningPathMemberService {
     private static final int LEARNER_BATCH = 500;
 
     private static final String AUDIT_ENTITY = "learning_path_member";
+    private static final String LEFT_REASON = "Không còn ở trong nhóm.";
 
     private final LearningRepository repository;
     private final LearningPathAdminRepository paths;
@@ -67,39 +68,43 @@ public class LearningPathMemberService {
     private final TransactionTemplate transaction;
 
     /**
-     * Kết quả một lượt: số người mới vừa được giao lộ trình, số chặng vừa mở (kể cả chặng đã xong sẵn và được đi qua)
-     * và số người gặp lỗi, sẽ được thử lại ở lượt sau.
+     * Kết quả một lượt: số người mới vừa được giao lộ trình, số người trở lại nhóm và đi tiếp, số chặng vừa mở (kể cả
+     * chặng đã xong sẵn và được đi qua), số người dừng vì rời nhóm và số người gặp lỗi, sẽ được thử lại ở lượt sau.
      */
-    public record RunResult(int added, int opened, int failed) {
-        private static final RunResult NONE = new RunResult(0, 0, 0);
+    public record RunResult(int added, int returned, int opened, int stopped, int failed) {
+        private static final RunResult NONE = new RunResult(0, 0, 0, 0, 0);
 
         private RunResult plus(RunResult other) {
-            return new RunResult(added + other.added, opened + other.opened, failed + other.failed);
+            return new RunResult(added + other.added, returned + other.returned, opened + other.opened,
+                stopped + other.stopped, failed + other.failed);
         }
     }
 
     /**
-     * Một lượt của tác vụ nền: nhận người mới, rồi đưa người đang theo sang chặng tiếp theo. Chạy lại không tạo thêm
-     * gì, kể cả khi hai lượt chạy cùng lúc. Lỗi của một người được ghi log và không dừng những người còn
-     * lại. Không gọi bên trong một transaction.
+     * Một lượt của tác vụ nền: dừng lộ trình của người đã rời nhóm, nhận người mới và người trở lại, rồi đưa người đang
+     * theo sang chặng tiếp theo. Dừng trước để người chuyển nhóm không có hạn của hai lộ trình cùng lúc. Chạy lại không
+     * tạo thêm gì, kể cả khi hai lượt chạy cùng lúc. Lỗi của một người được ghi log và không dừng những người còn lại.
+     * Không gọi bên trong một transaction.
      */
     public RunResult reconcileAll(Instant now) {
-        RunResult result = forEach(members.withoutMember(), user -> join(user, now))
-            .plus(forEach(members.needingWork(), user -> follow(user, now)));
+        RunResult result = forEach(members.leavers(), user -> leave(user, now))
+            .plus(forEach(learners(members.withoutMember()), user -> join(user, now)))
+            .plus(forEach(learners(members.returners(null)), user -> resume(user, now)))
+            .plus(forEach(learners(members.needingWork()), user -> follow(user, now)));
         if (!RunResult.NONE.equals(result)) {
-            log.info("Learning path run finished added={} opened={} failed={}", result.added(), result.opened(),
-                result.failed());
+            log.info("Learning path run finished added={} returned={} opened={} stopped={} failed={}", result.added(),
+                result.returned(), result.opened(), result.stopped(), result.failed());
         }
         return result;
     }
 
     private RunResult forEach(List<PathUser> candidates, Function<PathUser, RunResult> step) {
         RunResult result = RunResult.NONE;
-        for (PathUser candidate : learners(candidates)) {
+        for (PathUser candidate : candidates) {
             try {
                 result = result.plus(transaction.execute(status -> step.apply(candidate)));
             } catch (RuntimeException exception) {
-                result = result.plus(new RunResult(0, 0, 1));
+                result = result.plus(new RunResult(0, 0, 0, 0, 1));
                 log.error("Learning path member failed pathId={} userId={} type={}", candidate.pathId(),
                     candidate.userId(), exception.getClass().getName());
                 log.debug("Learning path member failure detail", exception);
@@ -143,7 +148,31 @@ public class LearningPathMemberService {
             || !isLearnerOf(path, candidate.userId())) {
             return RunResult.NONE;
         }
-        return new RunResult(1, start(path, candidate.userId(), now, PathAssignmentService.SYSTEM), 0);
+        return new RunResult(1, 0, start(path, candidate.userId(), now, PathAssignmentService.SYSTEM), 0, 0);
+    }
+
+    /** Dừng lộ trình của người đã chuyển nhóm hoặc đơn vị, kể cả khi tài khoản đang bị khóa. */
+    private RunResult leave(PathUser candidate, Instant now) {
+        lock.acquire();
+        LearningPath path = repository.require(LearningPath.class, candidate.pathId());
+        LearningPathMember member = members.find(path.getId(), candidate.userId()).orElse(null);
+        if (member == null || !PathMemberState.ACTIVE.equals(member.getState())
+            || identity.person(candidate.userId()).filter(person -> belongsTo(path, person)).isPresent()) {
+            return RunResult.NONE;
+        }
+        stop(path, member, PathMemberState.LEFT, LEFT_REASON, now, PathAssignmentService.SYSTEM);
+        return new RunResult(0, 0, 0, 1, 0);
+    }
+
+    /** Người trở lại nhóm đi tiếp lộ trình cũ với các chặng và hạn đã lưu. */
+    private RunResult resume(PathUser candidate, Instant now) {
+        lock.acquire();
+        LearningPath path = repository.require(LearningPath.class, candidate.pathId());
+        if (!members.returners(candidate.userId()).contains(candidate) || !isLearnerOf(path, candidate.userId())) {
+            return RunResult.NONE;
+        }
+        LearningPathMember member = members.find(path.getId(), candidate.userId()).orElseThrow();
+        return new RunResult(0, 1, activate(path, member, now, PathAssignmentService.SYSTEM), 0, 0);
     }
 
     /** Đưa một người đang theo đi tiếp; lộ trình đã ngừng dùng vẫn đi tiếp được cho tới khi xong. */
@@ -158,13 +187,17 @@ public class LearningPathMemberService {
         int opened = advance(path, member, now, PathAssignmentService.SYSTEM);
         log.info("Learning path member updated pathId={} userId={} opened={} state={}", path.getId(),
             member.getUserId(), opened, member.getState());
-        return new RunResult(0, opened, 0);
+        return new RunResult(0, 0, opened, 0, 0);
     }
 
     private boolean isLearnerOf(LearningPath path, String userId) {
         return identity.learners(TargetType.USER, List.of(userId), List.of(), null).stream()
-            .anyMatch(person -> Objects.equals(person.teamId(), path.getOwnerTeamId())
-                && Objects.equals(person.orgId(), path.getOwnerOrgId()));
+            .anyMatch(person -> belongsTo(path, person));
+    }
+
+    private static boolean belongsTo(LearningPath path, Person person) {
+        return Objects.equals(person.teamId(), path.getOwnerTeamId())
+            && Objects.equals(person.orgId(), path.getOwnerOrgId());
     }
 
     /**

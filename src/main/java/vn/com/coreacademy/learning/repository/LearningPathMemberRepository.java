@@ -104,6 +104,57 @@ public class LearningPathMemberRepository {
             .getResultList();
     }
 
+    /**
+     * Người đang theo một lộ trình, kể cả lộ trình đã ngừng dùng, mà hồ sơ không còn ở nhóm và đơn vị của lộ trình. Tài
+     * khoản bị khóa hoặc nhóm ngưng hoạt động không phải là rời nhóm.
+     */
+    @SuppressWarnings("unchecked")
+    public List<PathUser> leavers() {
+        return entityManager.createNativeQuery("""
+            select lp.path_id, lp.owner_team_id, u.user_id
+            from learning_hub.learning_path_members mb
+            join learning_hub.learning_paths lp on lp.path_id = mb.path_id
+            join learning_hub.users u on u.user_id = mb.user_id
+            where mb.state = :active
+              and (u.team_id is distinct from lp.owner_team_id or u.org_id is distinct from lp.owner_org_id)
+            order by lp.path_id, u.user_id
+            """, PathUser.class).setParameter("active", PathMemberState.ACTIVE).getResultList();
+    }
+
+    /**
+     * Người đã rời một lộ trình nay lại ở trong nhóm của nó. Lộ trình đã ngừng mà nhóm có lộ trình mới đang dùng thì chỉ
+     * đi tiếp với người có mặt từ trước ở lộ trình mới (existing); người khác theo lộ trình mới, để không ai có hạn của
+     * hai lộ trình cùng lúc. Điều kiện học xét như {@link #withoutMember}.
+     *
+     * @param userId chỉ xét người này; null là xét mọi người
+     */
+    @SuppressWarnings("unchecked")
+    public List<PathUser> returners(String userId) {
+        return entityManager.createNativeQuery("""
+            select lp.path_id, lp.owner_team_id, u.user_id
+            from learning_hub.learning_path_members mb
+            join learning_hub.learning_paths lp on lp.path_id = mb.path_id
+            join learning_hub.users u on u.user_id = mb.user_id and u.team_id = lp.owner_team_id
+                and u.org_id = lp.owner_org_id
+            where mb.state = :left
+              and (cast(:user as varchar) is null or mb.user_id = :user)
+              and (lp.status = :published
+                or not exists (
+                    select 1
+                    from learning_hub.learning_paths newer
+                    left join learning_hub.learning_path_members known
+                        on known.path_id = newer.path_id and known.user_id = mb.user_id
+                    where newer.owner_team_id = lp.owner_team_id and newer.status = :published
+                      and known.state is distinct from :existing))
+            order by lp.path_id, u.user_id
+            """, PathUser.class)
+            .setParameter("left", PathMemberState.LEFT)
+            .setParameter("published", PathStatus.PUBLISHED)
+            .setParameter("existing", PathMemberState.EXISTING)
+            .setParameter("user", userId)
+            .getResultList();
+    }
+
     public List<LearningPathStageProgress> stageProgress(Long memberId) {
         return entityManager.createQuery("""
             select p
