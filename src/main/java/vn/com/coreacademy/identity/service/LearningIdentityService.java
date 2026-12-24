@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -140,6 +141,14 @@ public class LearningIdentityService {
         var ids = teamIds.isEmpty() ? Set.of(-1L) : teamIds;
         return teams.findActiveInScope(all, orgs, ids).stream()
             .map(team -> new TeamInfo(team.getId(), team.getOrgId(), team.getName())).toList();
+    }
+
+    /** Những nhóm trong số này mà {@link #activeTeam} chấp nhận: nhóm, đơn vị và mọi cấp trên đều đang hoạt động. */
+    public Set<Long> operatingTeamIds(Collection<Long> teamIds) {
+        Map<Long, List<TeamInfo>> byOrg = activeTeams(false, Set.of(), teamIds).stream()
+            .collect(Collectors.groupingBy(TeamInfo::orgId));
+        return byOrg.entrySet().stream().filter(entry -> organizations.hasActiveAncestry(entry.getKey()))
+            .flatMap(entry -> entry.getValue().stream()).map(TeamInfo::id).collect(Collectors.toSet());
     }
 
     /** Mã của mọi tài khoản trong nhóm, kể cả tài khoản khóa, ngừng hoặc không phải học viên. */

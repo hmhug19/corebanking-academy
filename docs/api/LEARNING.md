@@ -990,9 +990,12 @@ màn hình, không cấp quyền.
   nhóm, thành `left` và thu hồi như **Thu hồi** bên dưới; nhóm mới có lộ trình đang dùng thì họ là người mới ở đó, khóa đã xong
   vẫn được tính. Tài khoản bị khóa hay nhóm ngưng hoạt động không phải là rời nhóm. Người `left` trở lại và đủ điều kiện học
   thì `active`, giữ nguyên lúc mở và hạn của các chặng (hạn chỉ đổi khi số ngày của chặng đã được sửa), kể cả khi lộ trình đã ngừng dùng; nếu nhóm đã có lộ trình mới đang
-  dùng thì họ theo lộ trình mới, trừ người có mặt từ trước (`existing`) ở lộ trình đó. Rời hay trở lại không đổi người
+  dùng thì họ theo lộ trình mới, trừ người có mặt từ trước (`existing`) ở lộ trình đó. Từng rời nhiều lộ trình đã ngừng
+  dùng của nhóm thì chỉ đi tiếp lộ trình dừng sau cùng. Rời hay trở lại không đổi người
   `existing`, `completed` và `withdrawn`.
-- Mỗi lượt có thay đổi ghi log `Learning path run finished added= returned= opened= stopped= failed=`.
+- **Mỗi người chỉ theo một lộ trình của một nhóm cùng lúc**: còn `active` ở lộ trình đã ngừng dùng thì tác vụ nền không giao
+  hay mở lại lộ trình khác của nhóm cho họ. Nhóm có đơn vị hoặc cấp trên đã ngưng thì chưa ai được giao hay sang chặng.
+- Mỗi lượt có thay đổi ghi log `Learning path run finished added= returned= updated= opened= stopped= failed=`.
 - Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
   (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
   mọi chức năng khác vẫn chạy.
@@ -1001,8 +1004,8 @@ màn hình, không cấp quyền.
   chặng quá hạn. `openingSoon = true` khi người đó đã học xong chặng đang mở mà tác vụ nền chưa mở chặng kế tiếp. Người từng
   theo được giao lại mà đã học xong trong lúc nghỉ thì đi tiếp ngay trong lần giao. Các bộ lọc cộng dồn; `assignable=true` chỉ giữ người giao thêm được.
 - **Giao thêm**: chỉ với lộ trình đang dùng, nếu không trả `CORE-STATE_CONFLICT`. Người đang theo hoặc đã xong không đổi gì. Có
-  người ngoài nhóm hoặc chưa đủ điều kiện học thì không giao cho ai và trả `LEARNING-INVALID_REFERENCE` với `field` là
-  `userIds[i]`. Người từng bị thu hồi hoặc rời nhóm đi tiếp các chặng đã mở, giữ nguyên lúc mở và hạn.
+  người ngoài nhóm, chưa đủ điều kiện học hoặc còn đang theo một lộ trình khác của nhóm (thu hồi lộ trình đó trước) thì
+  không giao cho ai và trả `LEARNING-INVALID_REFERENCE` với `field` là `userIds[i]`. Người từng bị thu hồi hoặc rời nhóm đi tiếp các chặng đã mở, giữ nguyên lúc mở và hạn.
 - **Thu hồi**: chuyển sang `withdrawn` và thu hồi những khóa lộ trình đã giao mà người đó chưa học xong; tiến độ, điểm và lượt giao
   khác giữ nguyên. Tác vụ nền không tự giao lại. Người không đang theo trả `CORE-STATE_CONFLICT`.
 - Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.

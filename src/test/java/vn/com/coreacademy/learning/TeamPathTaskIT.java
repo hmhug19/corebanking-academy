@@ -49,6 +49,8 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-01-05T03:00:00Z");
     private static final Instant LATER = Instant.parse("2026-02-10T03:00:00Z");
 
+    private static final RunResult NOTHING = new RunResult(0, 0, 0, 0, 0, 0);
+
     @Autowired
     private MockMvc mvc;
 
@@ -203,7 +205,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         complete(moved, done);
 
         move(moved, to);
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(1, 0, 1, 1, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(1, 0, 0, 1, 1, 0));
 
         assertThat(path(moved, oldPath).path("own").asBoolean()).isFalse();
         assertThat(learner(oldPath, moved).path("state").asText()).isEqualTo("left");
@@ -216,7 +218,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(states(mine)).containsExactly("open", "locked");
         assertThat(mine.path("requiredDone").asInt()).isEqualTo(1);
         assertThat(mine.path("stages").get(0).path("dueAt").asText()).isEqualTo("2026-02-13T16:59:59Z");
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(NOTHING);
     }
 
     @Test
@@ -238,7 +240,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         members.reconcileAll(NOW.plus(2, ChronoUnit.DAYS));
         assertThat(obligation(person, second)).isNull();
         move(person, team);
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 0, 1, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 0, 0, 1, 0));
 
         JsonNode after = path(person, path);
         assertThat(after.path("own").asBoolean()).isTrue();
@@ -250,7 +252,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(obligation(person, second)).isEqualTo("mandatory until 2026-01-09T16:59:59Z");
         assertThat(obligation(person, third)).as("lộ trình của nhóm vừa rời đã dừng").isNull();
         assertThat(learner(otherPath, person).path("state").asText()).isEqualTo("left");
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(NOTHING);
     }
 
     @Test
@@ -267,7 +269,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         complete(person, first);
 
         move(person, team);
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 1, 0, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 0, 1, 0, 0));
 
         assertThat(states(path(person, path))).containsExactly("completed", "open");
         assertThat(obligation(person, second)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
@@ -294,8 +296,8 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
 
         long current = publishedPath(team, stage(3, renewed, true));
         move(late, team);
-        assertThat(run()).isEqualTo(new RunResult(1, 0, 1, 0, 0));
-        assertThat(run()).as("không mở lại lộ trình cũ ở lượt sau").isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(new RunResult(1, 0, 0, 1, 0, 0));
+        assertThat(run()).as("không mở lại lộ trình cũ ở lượt sau").isEqualTo(NOTHING);
         assertThat(path(late, current).path("own").asBoolean()).isTrue();
         assertThat(obligation(late, old)).isNull();
         assertThat(obligation(late, renewed)).isNotNull();
@@ -307,6 +309,131 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(obligation(back, old)).as("đã có mặt khi phát hành lộ trình mới nên đi tiếp lộ trình cũ")
             .isEqualTo("mandatory until 2026-01-12T16:59:59Z");
         assertThat(obligation(back, renewed)).isNull();
+    }
+
+    @Test
+    void nobodyGoesBackToAnEarlierPathWhileFollowingAnotherOfTheTeam() {
+        long team = team();
+        Course old = fixtures.course();
+        Course renewed = fixtures.course();
+        long first = publishedPath(team, stage(7, old, true));
+        String back = member(team);
+        run();
+        move(back, null);
+        run();
+        archive(first);
+        long second = publishedPath(team, stage(3, renewed, true));
+        move(back, team);
+        run();
+        archive(second);
+
+        assertThat(run()).as("lộ trình đang theo cũng ngừng dùng").isEqualTo(NOTHING);
+        assertThat(List.of(state(first, back), state(second, back))).containsExactly("left", "active");
+        assertThat(obligation(back, old)).isNull();
+
+        move(back, null);
+        run();
+        move(back, team);
+        run();
+        assertThat(List.of(state(first, back), state(second, back))).as("đi tiếp lộ trình vừa rời sau cùng")
+            .containsExactly("left", "active");
+
+        publish(first);
+        assertThat(run()).as("phát hành lại lộ trình từng rời").isEqualTo(NOTHING);
+        assertThat(List.of(state(first, back), state(second, back))).containsExactly("left", "active");
+        assertThat(obligation(back, old)).isNull();
+        assertThat(obligation(back, renewed)).isNotNull();
+    }
+
+    @Test
+    void aNewPathIsNotStartedWhileARetiredOneOfTheTeamIsFollowed() {
+        long team = team();
+        Course old = fixtures.course();
+        Course renewed = fixtures.course();
+        long retired = publishedPath(team, stage(7, old, true));
+        String person = member(team);
+        run();
+        archive(retired);
+        // Rời và trở lại giữa hai lượt: lộ trình mới phát hành đúng lúc vắng mặt nên không ghi người này là đã có mặt.
+        move(person, null);
+        publishedPath(team, stage(3, renewed, true));
+        move(person, team);
+
+        assertThat(run()).isEqualTo(NOTHING);
+
+        assertThat(state(retired, person)).isEqualTo("active");
+        assertThat(obligation(person, old)).isNotNull();
+        assertThat(obligation(person, renewed)).isNull();
+    }
+
+    @Test
+    void aPathCannotBeGivenToSomeoneFollowingAnotherOfTheTeam() {
+        long team = team();
+        Course old = fixtures.course();
+        Course renewed = fixtures.course();
+        long retired = publishedPath(team, stage(7, old, true));
+        String busy = member(team);
+        run();
+        archive(retired);
+        String free = member(team);
+        long current = publishedPath(team, stage(3, renewed, true));
+
+        assertThat(api.ok(ADMIN, get("/api/v1/learning-paths/{p}/learners?assignable=true", current)).path("items")
+            .findValuesAsText("userId")).containsExactly(free);
+        JsonNode refused = api.error(ADMIN, api.post(Map.of("userIds", List.of(free, busy)),
+            "/api/v1/learning-paths/{p}/learners", current), "LEARNING-INVALID_REFERENCE");
+        assertThat(refused.path("errors").findValuesAsText("field")).containsExactly("userIds[1]");
+        assertThat(obligation(free, renewed)).as("một người không giao được thì không giao cho ai").isNull();
+
+        api.ok(ADMIN, api.post(Map.of("reason", "Chuyển sang lộ trình mới"),
+            "/api/v1/learning-paths/{p}/learners/{u}/withdraw", retired, busy));
+        api.ok(ADMIN, api.post(Map.of("userIds", List.of(free, busy)), "/api/v1/learning-paths/{p}/learners",
+            current));
+        assertThat(obligation(busy, old)).isNull();
+        assertThat(obligation(busy, renewed)).isNotNull();
+        assertThat(obligation(free, renewed)).isNotNull();
+    }
+
+    @Test
+    void aTeamUnderAnInactiveUnitWaitsWithoutErrors() {
+        long team = team();
+        Course course = fixtures.course();
+        publishedPath(team, stage(7, course, true));
+        String joined = member(team);
+        long parent = jdbc.queryForObject("""
+            insert into learning_hub.orgs(parent_id, org_type, code, name, status, sort_no)
+            values (null, 'UNIT', ?, 'Đơn vị cha đã ngưng', 'inactive', 0) returning org_id
+            """, Long.class, unique("ORG"));
+        jdbc.update("update learning_hub.orgs set parent_id = ? where org_id = ?", parent, org);
+        try {
+            assertThat(run()).isEqualTo(NOTHING);
+        } finally {
+            jdbc.update("update learning_hub.orgs set parent_id = null where org_id = ?", org);
+            jdbc.update("delete from learning_hub.orgs where org_id = ?", parent);
+        }
+
+        run();
+        assertThat(obligation(joined, course)).isNotNull();
+    }
+
+    @Test
+    void aRunThatOnlyAdjustsAssignmentsIsCountedToo() {
+        long team = team();
+        Course kept = fixtures.course();
+        Course dropped = fixtures.course();
+        long path = publishedPath(team, stage(7, kept, true, dropped, true));
+        member(team);
+        member(team);
+        run();
+        RunResult twoUpdated = new RunResult(0, 0, 2, 0, 0, 0);
+
+        edit(path, stages -> stages.get(0).put("dueDays", 10));
+        assertThat(run()).as("đổi hạn").isEqualTo(twoUpdated);
+        edit(path, stages -> courses(stages.get(0)).remove(1));
+        assertThat(run()).as("thu hồi khóa").isEqualTo(twoUpdated);
+        edit(path, stages -> courses(stages.get(0)).add(item(dropped, false)));
+        assertThat(run()).as("giao thêm khóa").isEqualTo(twoUpdated);
+        assertThat(run()).isEqualTo(NOTHING);
     }
 
     @Test
@@ -330,12 +457,12 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         elsewhere.put("teamId", null);
         api.ok(ADMIN, api.patch(elsewhere, "/api/v1/users/{u}", otherOrg));
 
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 3, 0));
+        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 3, 0));
         assertThat(List.of(noPath, noTeam, otherOrg)).allSatisfy(user -> {
             assertThat(learner(path, user).path("state").asText()).isEqualTo("left");
             assertThat(obligation(user, course)).isNull();
         });
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
     }
 
     @Test
@@ -351,7 +478,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         status(lockedAndMoved, "inactive");
         jdbc.update("update learning_hub.teams set status = 'inactive' where team_id = ?", team);
 
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 1, 0));
+        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 1, 0));
 
         assertThat(obligation(locked, course)).isNotNull();
         assertThat(obligation(lockedAndMoved, course)).isNull();
@@ -370,11 +497,11 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         api.ok(ADMIN, api.post(Map.of("reason", "Giao nhầm"), "/api/v1/learning-paths/{p}/learners/{u}/withdraw",
             path, person));
 
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
         move(person, null);
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
         move(person, team);
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
 
         assertThat(learner(path, person).path("state").asText()).isEqualTo("withdrawn");
         assertThat(learner(path, person).path("endReason").asText()).isEqualTo("Giao nhầm");
@@ -393,12 +520,12 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         run();
 
         move(person, null);
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
         assertThat(path(person, path).path("state").asText()).isEqualTo("completed");
         assertThat(obligation(person, optional)).isEqualTo("optional until null");
 
         move(person, team);
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
         assertThat(path(person, path).path("state").asText()).isEqualTo("completed");
     }
 
@@ -412,7 +539,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         move(old, null);
         run();
         move(old, team);
-        assertThat(run()).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(NOTHING);
 
         assertThat(learner(path, old).path("state").asText()).isEqualTo("existing");
         assertThat(obligation(old, course)).isNull();
@@ -443,8 +570,8 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         publishedPath(team, stage(7, course, true));
         String joined = member(team);
 
-        assertThat(run()).isEqualTo(new RunResult(1, 0, 1, 0, 0));
-        assertThat(members.reconcileAll(NOW.plus(1, ChronoUnit.DAYS))).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(run()).isEqualTo(new RunResult(1, 0, 0, 1, 0, 0));
+        assertThat(members.reconcileAll(NOW.plus(1, ChronoUnit.DAYS))).isEqualTo(NOTHING);
 
         assertThat(obligations(joined, course)).containsExactly("mandatory until 2026-01-12T16:59:59Z");
     }
@@ -480,7 +607,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
             for each row when (new.user_id = '%s') execute function learning_hub.refuse_member()
             """.formatted(failing));
         try {
-            assertThat(run()).isEqualTo(new RunResult(1, 0, 1, 0, 1));
+            assertThat(run()).isEqualTo(new RunResult(1, 0, 0, 1, 0, 1));
             assertThat(obligation(other, course)).isNotNull();
             assertThat(obligation(failing, course)).isNull();
             assertThat(member(team)).as("tạo tài khoản khi tác vụ đang lỗi").isNotNull();
@@ -488,7 +615,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
             jdbc.execute("drop function learning_hub.refuse_member() cascade");
         }
 
-        assertThat(run()).isEqualTo(new RunResult(2, 0, 2, 0, 0));
+        assertThat(run()).isEqualTo(new RunResult(2, 0, 0, 2, 0, 0));
         assertThat(obligations(failing, course)).hasSize(1);
     }
 
@@ -787,7 +914,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(preview(path, change)).as("người đã rời nhóm không tính").startsWith("0 affected");
         edit(path, change);
         move(person, team);
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 1, 0, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 0, 1, 0, 0));
 
         assertThat(states(path(person, path))).containsExactly("completed", "open", "open");
         assertThat(obligation(person, toFinished)).isEqualTo("optional until null");
@@ -969,7 +1096,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
             stages.add(stage(7, fixtures.course(), true));
         });
 
-        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 0, 0, 0, 0));
+        assertThat(members.reconcileAll(LATER)).isEqualTo(NOTHING);
         JsonNode mine = path(joined, path);
         assertThat(mine.path("own").asBoolean()).isTrue();
         assertThat(mine.path("state").asText()).isEqualTo("completed");
@@ -1121,6 +1248,15 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
     private void archive(long path) {
         long version = api.ok(ADMIN, get("/api/v1/learning-paths/{p}", path)).path("rowVersion").asLong();
         api.ok(ADMIN, api.post(Map.of("expectedVersion", version), "/api/v1/learning-paths/{p}/archive", path));
+    }
+
+    private void publish(long path) {
+        long version = managed(path).path("rowVersion").asLong();
+        api.ok(ADMIN, api.post(Map.of("expectedVersion", version), "/api/v1/learning-paths/{p}/publish", path));
+    }
+
+    private String state(long path, String user) {
+        return learner(path, user).path("state").asText();
     }
 
     private JsonNode learner(long path, String user) {

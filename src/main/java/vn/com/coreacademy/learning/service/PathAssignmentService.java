@@ -142,23 +142,16 @@ public class PathAssignmentService {
     }
 
     /**
-     * Thu hồi những gì lộ trình đã giao trong các khóa này mà người học chưa xong. Lần học, điểm và lượt giao từ nguồn
-     * khác giữ nguyên. Trả số nghĩa vụ đã thu hồi.
+     * Thu hồi mọi khóa lộ trình đã giao mà người học chưa xong, kể cả khóa không còn trong lộ trình. Lần học, điểm và
+     * lượt giao từ nguồn khác giữ nguyên. Trả số nghĩa vụ đã thu hồi.
      */
-    @Transactional
-    public int takeBack(OwnedPath path, String userId, Collection<Long> courseIds, String reason, String actor) {
-        lock.acquire();
-        return takeBack(path, active(path.pathId(), userId, courseIds), reason, actor);
-    }
-
-    /** Như {@link #takeBack} cho mọi khóa lộ trình đã giao, kể cả khóa không còn trong lộ trình. */
     @Transactional
     public int takeBackAll(OwnedPath path, String userId, String reason, String actor) {
         lock.acquire();
         return takeBack(path, repository.activePathRecipients(path.pathId(), userId), reason, actor);
     }
 
-    /** Như {@link #takeBack} cho mọi khóa lộ trình đã giao nằm ngoài courseIds. */
+    /** Như {@link #takeBackAll} cho các khóa lộ trình đã giao nằm ngoài courseIds. */
     @Transactional
     public int takeBackOthers(OwnedPath path, String userId, Collection<Long> courseIds, String reason, String actor) {
         lock.acquire();

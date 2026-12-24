@@ -29,6 +29,7 @@ import vn.com.coreacademy.learning.dto.LearningPathAdminViews.PathLearner;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.GivePath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.WithdrawPath;
 import vn.com.coreacademy.learning.entity.LearningPath;
+import vn.com.coreacademy.learning.repository.LearningPathMemberRepository;
 import vn.com.coreacademy.learning.service.PathStandingReader.MemberStanding;
 
 /** Người học của lộ trình nhóm: theo dõi, giao thêm và thu hồi. Quyền như khi soạn lộ trình. */
@@ -43,6 +44,7 @@ public class LearningPathLearnerService {
     private final LearningPathAdminService paths;
     private final PathStandingReader standings;
     private final LearningPathMemberService members;
+    private final LearningPathMemberRepository memberRows;
     private final LearningAccessPolicy access;
     private final LearningIdentityService identity;
     private final LearningWriteLock lock;
@@ -107,8 +109,10 @@ public class LearningPathLearnerService {
     }
 
     private Set<String> assignableIds(LearningPath path) {
-        return identity.learners(TargetType.TEAM, Set.of(), Set.of(path.getOwnerOrgId()), path.getOwnerTeamId())
-            .stream().map(Person::id).collect(Collectors.toSet());
+        Set<String> eligible = identity.learners(TargetType.TEAM, Set.of(), Set.of(path.getOwnerOrgId()),
+            path.getOwnerTeamId()).stream().map(Person::id).collect(Collectors.toSet());
+        eligible.removeAll(memberRows.followingAnother(path, eligible));
+        return eligible;
     }
 
     private static PathLearner view(MemberStanding standing, String fullName) {

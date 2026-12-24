@@ -24,7 +24,6 @@ import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.common.exception.ResponseCode;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
-import vn.com.coreacademy.identity.service.LearningIdentityService.TeamInfo;
 import vn.com.coreacademy.learning.constants.LearningCodes.AuditAction;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
@@ -71,15 +70,16 @@ public class LearningPathMemberService {
     private final TransactionTemplate transaction;
 
     /**
-     * Kết quả một lượt: số người mới vừa được giao lộ trình, số người trở lại nhóm và đi tiếp, số chặng vừa mở (kể cả
-     * chặng đã xong sẵn và được đi qua), số người dừng vì rời nhóm và số người gặp lỗi, sẽ được thử lại ở lượt sau.
+     * Kết quả một lượt: số người mới vừa được giao lộ trình, số người trở lại nhóm và đi tiếp, số người đang theo vừa
+     * được cập nhật (sang chặng mới, hoàn thành, hoặc giao thêm, thu hồi, đổi hạn khóa), số chặng vừa mở (kể cả chặng đã
+     * xong sẵn và được đi qua), số người dừng vì rời nhóm và số người gặp lỗi, sẽ được thử lại ở lượt sau.
      */
-    public record RunResult(int added, int returned, int opened, int stopped, int failed) {
-        private static final RunResult NONE = new RunResult(0, 0, 0, 0, 0);
+    public record RunResult(int added, int returned, int updated, int opened, int stopped, int failed) {
+        private static final RunResult NONE = new RunResult(0, 0, 0, 0, 0, 0);
 
         private RunResult plus(RunResult other) {
-            return new RunResult(added + other.added, returned + other.returned, opened + other.opened,
-                stopped + other.stopped, failed + other.failed);
+            return new RunResult(added + other.added, returned + other.returned, updated + other.updated,
+                opened + other.opened, stopped + other.stopped, failed + other.failed);
         }
     }
 
@@ -95,8 +95,9 @@ public class LearningPathMemberService {
             .plus(forEach(learners(members.returners(null)), user -> resume(user, now)))
             .plus(forEach(learners(members.needingWork()), user -> follow(user, now)));
         if (!RunResult.NONE.equals(result)) {
-            log.info("Learning path run finished added={} returned={} opened={} stopped={} failed={}", result.added(),
-                result.returned(), result.opened(), result.stopped(), result.failed());
+            log.info("Learning path run finished added={} returned={} updated={} opened={} stopped={} failed={}",
+                result.added(), result.returned(), result.updated(), result.opened(), result.stopped(),
+                result.failed());
         }
         return result;
     }
@@ -107,7 +108,7 @@ public class LearningPathMemberService {
             try {
                 result = result.plus(transaction.execute(status -> step.apply(candidate)));
             } catch (RuntimeException exception) {
-                result = result.plus(new RunResult(0, 0, 0, 0, 1));
+                result = result.plus(new RunResult(0, 0, 0, 0, 0, 1));
                 log.error("Learning path member failed pathId={} userId={} type={}", candidate.pathId(),
                     candidate.userId(), exception.getClass().getName());
                 log.debug("Learning path member failure detail", exception);
@@ -118,15 +119,14 @@ public class LearningPathMemberService {
 
     /**
      * Giữ lại người đủ điều kiện được giao học. Người chưa đổi mật khẩu tạm vì vậy chờ đến lượt sau khi đổi, và hạn chỉ
-     * tính từ lúc đó. Nhóm hoặc đơn vị đã ngưng thì bỏ qua.
+     * tính từ lúc đó. Nhóm, đơn vị hoặc cấp trên đã ngưng thì bỏ qua vì không giao khóa được.
      */
     private List<PathUser> learners(List<PathUser> candidates) {
         if (candidates.isEmpty()) {
             return List.of();
         }
-        Set<Long> teams = identity.activeTeams(false, Set.of(),
-            candidates.stream().map(PathUser::teamId).collect(Collectors.toSet())).stream()
-            .map(TeamInfo::id).collect(Collectors.toSet());
+        Set<Long> teams = identity.operatingTeamIds(
+            candidates.stream().map(PathUser::teamId).collect(Collectors.toSet()));
 
         List<PathUser> found = new ArrayList<>();
         for (int from = 0; from < candidates.size(); from += LEARNER_BATCH) {
@@ -148,10 +148,11 @@ public class LearningPathMemberService {
         LearningPath path = repository.require(LearningPath.class, candidate.pathId());
         if (!PathStatus.PUBLISHED.equals(path.getStatus())
             || members.find(path.getId(), candidate.userId()).isPresent()
+            || !members.followingAnother(path, List.of(candidate.userId())).isEmpty()
             || !isLearnerOf(path, candidate.userId())) {
             return RunResult.NONE;
         }
-        return new RunResult(1, 0, start(path, candidate.userId(), now, PathAssignmentService.SYSTEM), 0, 0);
+        return new RunResult(1, 0, 0, start(path, candidate.userId(), now, PathAssignmentService.SYSTEM), 0, 0);
     }
 
     /** Dừng lộ trình của người đã chuyển nhóm hoặc đơn vị, kể cả khi tài khoản đang bị khóa. */
@@ -164,7 +165,7 @@ public class LearningPathMemberService {
             return RunResult.NONE;
         }
         stop(path, member, PathMemberState.LEFT, LEFT_REASON, now, PathAssignmentService.SYSTEM);
-        return new RunResult(0, 0, 0, 1, 0);
+        return new RunResult(0, 0, 0, 0, 1, 0);
     }
 
     /** Người trở lại nhóm đi tiếp lộ trình cũ với các chặng và hạn đã lưu. */
@@ -175,7 +176,7 @@ public class LearningPathMemberService {
             return RunResult.NONE;
         }
         LearningPathMember member = members.find(path.getId(), candidate.userId()).orElseThrow();
-        return new RunResult(0, 1, activate(path, member, now, PathAssignmentService.SYSTEM), 0, 0);
+        return new RunResult(0, 1, 0, activate(path, member, now, PathAssignmentService.SYSTEM), 0, 0);
     }
 
     /** Đưa một người đang theo đi tiếp; lộ trình đã ngừng dùng vẫn đi tiếp được cho tới khi xong. */
@@ -190,12 +191,17 @@ public class LearningPathMemberService {
         int opened = advance(path, member, now, PathAssignmentService.SYSTEM);
         log.info("Learning path member updated pathId={} userId={} opened={} state={}", path.getId(),
             member.getUserId(), opened, member.getState());
-        return new RunResult(0, 0, opened, 0, 0);
+        return new RunResult(0, 0, 1, opened, 0, 0);
     }
 
     private boolean isLearnerOf(LearningPath path, String userId) {
-        return identity.learners(TargetType.USER, List.of(userId), List.of(), null).stream()
-            .anyMatch(person -> belongsTo(path, person));
+        return !learnersOf(path, List.of(userId)).isEmpty();
+    }
+
+    /** Những người trong số này đủ điều kiện học và đang ở trong nhóm của lộ trình; tối đa {@link #LEARNER_BATCH}. */
+    private Set<String> learnersOf(LearningPath path, List<String> userIds) {
+        return identity.learners(TargetType.USER, userIds, List.of(), null).stream()
+            .filter(person -> belongsTo(path, person)).map(Person::id).collect(Collectors.toSet());
     }
 
     private static boolean belongsTo(LearningPath path, Person person) {
@@ -205,24 +211,32 @@ public class LearningPathMemberService {
 
     /**
      * Người quản lý giao lộ trình cho những người đang ở trong nhóm. Người đang theo hoặc đã xong không đổi gì. Có một
-     * người không đủ điều kiện thì không giao cho ai. Trả số người vừa được giao.
+     * người không đủ điều kiện, hoặc còn đang theo lộ trình khác của nhóm, thì không giao cho ai. Trả số người vừa được
+     * giao.
      */
     @Transactional
     public int give(LearningPath path, List<String> userIds, Instant now, String actor) {
         lock.acquire();
+        Map<String, LearningPathMember> known = members.findAll(path.getId(), userIds).stream()
+            .collect(Collectors.toMap(LearningPathMember::getUserId, Function.identity()));
+        Set<String> learners = learnersOf(path, userIds);
+        Set<String> busy = members.followingAnother(path, userIds);
         Map<String, LearningPathMember> chosen = new LinkedHashMap<>();
         List<FieldViolation> problems = new ArrayList<>();
         for (int i = 0; i < userIds.size(); i++) {
             String userId = userIds.get(i);
-            LearningPathMember member = members.find(path.getId(), userId).orElse(null);
+            LearningPathMember member = known.get(userId);
             if (member != null && OWN_STATES.contains(member.getState())) {
                 continue;
             }
-            if (isLearnerOf(path, userId)) {
-                chosen.put(userId, member);
-            } else {
+            if (!learners.contains(userId)) {
                 problems.add(new FieldViolation("userIds[" + i + "]", "INVALID_REFERENCE",
                     "Người này không ở trong nhóm hoặc chưa đủ điều kiện học."));
+            } else if (busy.contains(userId)) {
+                problems.add(new FieldViolation("userIds[" + i + "]", "INVALID_STATE",
+                    "Người này đang theo một lộ trình khác của nhóm."));
+            } else {
+                chosen.put(userId, member);
             }
         }
         if (!problems.isEmpty()) {

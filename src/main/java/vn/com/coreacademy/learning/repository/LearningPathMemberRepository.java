@@ -18,6 +18,7 @@ import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
 import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
+import vn.com.coreacademy.learning.entity.LearningPath;
 import vn.com.coreacademy.learning.entity.LearningPathMember;
 import vn.com.coreacademy.learning.entity.LearningPathStageProgress;
 import vn.com.coreacademy.learning.service.LearningActivityService;
@@ -26,6 +27,15 @@ import vn.com.coreacademy.learning.service.LearningActivityService;
 @Repository
 @RequiredArgsConstructor
 public class LearningPathMemberRepository {
+    /** Người u đang theo một lộ trình khác của cùng nhóm với lp; không ai theo hai lộ trình của một nhóm cùng lúc. */
+    private static final String FOLLOWS_ANOTHER = """
+        exists (
+            select 1
+            from learning_hub.learning_path_members other
+            join learning_hub.learning_paths another on another.path_id = other.path_id
+            where another.owner_team_id = lp.owner_team_id and another.path_id <> lp.path_id
+              and other.user_id = u.user_id and other.state = :active)""";
+
     private final EntityManager entityManager;
 
     /** Một người cần được xét với một lộ trình. */
@@ -33,21 +43,26 @@ public class LearningPathMemberRepository {
     }
 
     /**
-     * Người đang ở trong nhóm có lộ trình đang dùng mà chưa có dòng thành viên. Chưa xét điều kiện học: điều kiện đó
-     * thuộc Identity, xem LearningIdentityService.learners.
+     * Người đang ở trong nhóm có lộ trình đang dùng mà chưa có dòng thành viên. Người còn đang theo một lộ trình đã
+     * ngừng dùng của nhóm thì đợi xong lộ trình đó. Chưa xét điều kiện học: điều kiện đó thuộc Identity, xem
+     * LearningIdentityService.learners.
      */
     @SuppressWarnings("unchecked")
     public List<PathUser> withoutMember() {
         return entityManager.createNativeQuery("""
-            select p.path_id, p.owner_team_id, u.user_id
-            from learning_hub.learning_paths p
-            join learning_hub.users u on u.team_id = p.owner_team_id and u.org_id = p.owner_org_id
-            where p.status = :published
+            select lp.path_id, lp.owner_team_id, u.user_id
+            from learning_hub.learning_paths lp
+            join learning_hub.users u on u.team_id = lp.owner_team_id and u.org_id = lp.owner_org_id
+            where lp.status = :published
               and not exists (
                 select 1 from learning_hub.learning_path_members m
-                where m.path_id = p.path_id and m.user_id = u.user_id)
-            order by p.path_id, u.user_id
-            """, PathUser.class).setParameter("published", PathStatus.PUBLISHED).getResultList();
+                where m.path_id = lp.path_id and m.user_id = u.user_id)
+              and not %s
+            order by lp.path_id, u.user_id
+            """.formatted(FOLLOWS_ANOTHER), PathUser.class)
+            .setParameter("published", PathStatus.PUBLISHED)
+            .setParameter("active", PathMemberState.ACTIVE)
+            .getResultList();
     }
 
     /**
@@ -167,8 +182,9 @@ public class LearningPathMemberRepository {
 
     /**
      * Người đã rời một lộ trình nay lại ở trong nhóm của nó. Lộ trình đã ngừng mà nhóm có lộ trình mới đang dùng thì chỉ
-     * đi tiếp với người có mặt từ trước ở lộ trình mới (existing); người khác theo lộ trình mới, để không ai có hạn của
-     * hai lộ trình cùng lúc. Điều kiện học xét như {@link #withoutMember}.
+     * đi tiếp với người có mặt từ trước ở lộ trình mới (existing); người khác theo lộ trình mới. Giữa các lộ trình đã
+     * ngừng chỉ đi tiếp lộ trình dừng sau cùng, và không đi tiếp khi đang theo lộ trình khác của nhóm, để không ai có
+     * hạn của hai lộ trình cùng lúc. Điều kiện học xét như {@link #withoutMember}.
      *
      * @param userId chỉ xét người này; null là xét mọi người
      */
@@ -182,6 +198,7 @@ public class LearningPathMemberRepository {
                 and u.org_id = lp.owner_org_id
             where mb.state = :left
               and (cast(:user as varchar) is null or mb.user_id = :user)
+              and not %s
               and (lp.status = :published
                 or not exists (
                     select 1
@@ -189,9 +206,16 @@ public class LearningPathMemberRepository {
                     left join learning_hub.learning_path_members known
                         on known.path_id = newer.path_id and known.user_id = mb.user_id
                     where newer.owner_team_id = lp.owner_team_id and newer.status = :published
-                      and known.state is distinct from :existing))
+                      and known.state is distinct from :existing)
+                  and not exists (
+                    select 1
+                    from learning_hub.learning_path_members later
+                    join learning_hub.learning_paths ended on ended.path_id = later.path_id
+                    where ended.owner_team_id = lp.owner_team_id and later.user_id = mb.user_id
+                      and (later.ended_at, later.path_id) > (mb.ended_at, mb.path_id)))
             order by lp.path_id, u.user_id
-            """, PathUser.class)
+            """.formatted(FOLLOWS_ANOTHER), PathUser.class)
+            .setParameter("active", PathMemberState.ACTIVE)
             .setParameter("left", PathMemberState.LEFT)
             .setParameter("published", PathStatus.PUBLISHED)
             .setParameter("existing", PathMemberState.EXISTING)
@@ -236,5 +260,30 @@ public class LearningPathMemberRepository {
             where m.pathId = :path and m.userId = :user
             """, LearningPathMember.class).setParameter("path", pathId).setParameter("user", userId)
             .getResultStream().findFirst();
+    }
+
+    /** Dòng thành viên của những người này trong lộ trình; người chưa có dòng thì không có trong kết quả. */
+    public List<LearningPathMember> findAll(Long pathId, Collection<String> userIds) {
+        return entityManager.createQuery("""
+            select m
+            from LearningPathMember m
+            where m.pathId = :path and m.userId in :users
+            """, LearningPathMember.class).setParameter("path", pathId).setParameter("users", userIds)
+            .getResultList();
+    }
+
+    /** Những người trong số này đang theo một lộ trình khác của cùng nhóm, thường là lộ trình đã ngừng dùng. */
+    public Set<String> followingAnother(LearningPath path, Collection<String> userIds) {
+        return new HashSet<>(entityManager.createQuery("""
+            select m.userId
+            from LearningPathMember m, LearningPath p
+            where p.id = m.pathId and p.ownerTeamId = :team and p.id <> :path
+              and m.state = :active and m.userId in :users
+            """, String.class)
+            .setParameter("team", path.getOwnerTeamId())
+            .setParameter("path", path.getId())
+            .setParameter("active", PathMemberState.ACTIVE)
+            .setParameter("users", userIds)
+            .getResultList());
     }
 }
