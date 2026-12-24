@@ -66,7 +66,7 @@ Thứ tự `scripts/local-db-init.sh` chạy, mỗi file một lần với `ON_E
 | # | File | Ghi chú |
 |---|---|---|
 | 1 | `learning_hub_identity.sql` | Schema, 7 tài khoản demo, RBAC |
-| 2 | `learning_hub_learning.sql` | 41 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`, `learning_paths`) |
+| 2 | `learning_hub_learning.sql` | 43 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`, `learning_paths`) |
 | 2a | `upgrade/2026-11-09-chat-room-games.sql` | Ví token, lịch sử Trên/Dưới, bàn Caro 50×50 và trigger cộng token từ XP mới |
 | 3 | `learning_hub_media_progress.sql` | Extension media/tiến độ |
 | 4 | `learning_hub_assessment.sql` | Quiz Engine; cần Identity + Learning, nằm trước Knowledge/Community |
@@ -174,7 +174,7 @@ Chạy toàn bộ file với `-v ON_ERROR_STOP=1`, mật khẩu qua `PGPASSWORD`
 | `2026-11-03-lesson-player-modes.sql` | Hai cột `jsonb` có thể NULL trên `lesson_blocks`: `video_chapters` (mốc) và `transcript` (đoạn transcript) của khối video; không FK, không UNIQUE; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột | `2026-11-03-lesson-player-modes.rollback.sql` in số khối đang có mốc hoặc transcript rồi xóa hai cột, mất dữ liệu đó |
 | `2026-12-24-learning-paths.sql` | Ba bảng `learning_paths`, `learning_path_stages`, `learning_path_courses` cho lộ trình học; chạy một lần, lần hai báo bảng đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: backend vẫn khởi động khi thiếu bảng nhưng API lộ trình trả `CORE-INTERNAL_ERROR` | `2026-12-24-learning-paths.rollback.sql` xóa ba bảng, mất mọi lộ trình; lần học và tiến độ giữ nguyên |
 | `2026-12-25-path-assignments.sql` | Cột `course_assignments.path_id` (đợt giao do lộ trình tạo; NULL là giao bằng tay) và unique index một đợt cho mỗi lộ trình, khóa, phiên bản; chạy một lần, lần hai báo cột đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: thiếu cột thì backend không khởi động | `2026-12-25-path-assignments.rollback.sql` xóa cột; đợt giao, người nhận và hạn giữ nguyên, trở thành đợt giao thường |
-| `2026-12-25-team-learning-paths.sql` | `learning_paths.owner_team_id` (nhóm sở hữu; NULL là lộ trình của cả đơn vị, lộ trình đã nạp giữ NULL), index duy nhất: mỗi nhóm tối đa một lộ trình nháp hoặc đang dùng, bảng `learning_path_members` (ai thuộc lộ trình của nhóm và trạng thái), và chức năng `LEARNING_PATH_MANAGEMENT` ("Lộ trình của nhóm", `/admin/paths`) cho ADMIN, SUPER_ADMIN, INSTRUCTOR. Chạy sau `2026-12-24-learning-paths.sql`; chạy lần hai báo cột đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột hoặc bảng. Người dùng đăng nhập lại để thấy menu | Rollback `2026-12-25-path-assignments` trước nếu đã chạy, để không còn đợt giao trỏ tới lộ trình đã xóa. `2026-12-25-team-learning-paths.rollback.sql` xóa mọi lộ trình của nhóm cùng thành viên, cột và chức năng; lộ trình của cả đơn vị, lần học và tiến độ giữ nguyên |
+| `2026-12-25-team-learning-paths.sql` | `learning_paths.owner_team_id` (nhóm sở hữu; NULL là lộ trình của cả đơn vị, lộ trình đã nạp giữ NULL), index duy nhất: mỗi nhóm tối đa một lộ trình nháp hoặc đang dùng, bảng `learning_path_members` (ai thuộc lộ trình của nhóm và trạng thái), bảng `learning_path_stage_progress` (chặng đã mở cho từng người, kèm hạn), và chức năng `LEARNING_PATH_MANAGEMENT` ("Lộ trình của nhóm", `/admin/paths`) cho ADMIN, SUPER_ADMIN, INSTRUCTOR. Chạy sau `2026-12-24-learning-paths.sql`; chạy lần hai báo cột đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột hoặc bảng. Người dùng đăng nhập lại để thấy menu | Rollback `2026-12-25-path-assignments` trước nếu đã chạy, để không còn đợt giao trỏ tới lộ trình đã xóa. `2026-12-25-team-learning-paths.rollback.sql` xóa mọi lộ trình của nhóm cùng thành viên và chặng đã mở, cột và chức năng; lộ trình của cả đơn vị, lần học và tiến độ giữ nguyên |
 
 ```bash
 psql -h <host> -U <user> -d <database> -v ON_ERROR_STOP=1 -f docs/sql/upgrade/2026-11-01-learner-quiz.sql
@@ -320,7 +320,7 @@ cho kiểm chứng vector. Hạ tầng S3/video/worker/crash đã kiểm local; 
 
 ## Bổ sung module Learning
 
-Backend hiện có thêm 46 API Learning và 41 bảng được định nghĩa tại
+Backend hiện có thêm 46 API Learning và 43 bảng được định nghĩa tại
 [learning_hub_learning.sql](learning_hub_learning.sql). Review và chạy file Learning **một lần sau Identity**
 trên môi trường được phép, trước khi chạy bản ứng dụng có entity Learning. File không có FK/REFERENCES,
 không seed/reset/cấp quyền và không sửa 8 bảng Identity. Không chạy lại trên schema đã có các bảng Learning;

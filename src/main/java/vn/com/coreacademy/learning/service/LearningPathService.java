@@ -1,6 +1,7 @@
 package vn.com.coreacademy.learning.service;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -46,7 +47,7 @@ public class LearningPathService {
         return details(actor, visiblePaths(actor)).stream()
             .map(path -> new PathSummary(path.pathId(), path.name(), path.audience(), path.state(),
                 path.requiredDone(), path.requiredTotal(), openStage(path.stages()) == null ? null
-                    : openStage(path.stages()).name()))
+                    : openStage(path.stages()).name(), path.own()))
             .toList();
     }
 
@@ -80,13 +81,16 @@ public class LearningPathService {
             .courses(ids, actor.person().id(), orgId, identity.activeAncestorIds(orgId)).stream()
             .collect(Collectors.groupingBy(CourseRow::stageId,
                 Collectors.mapping(LearningPathService::course, Collectors.toList())));
-        Map<Long, List<StageRow>> stages = paths.stages(ids).stream()
+        Map<Long, List<StageRow>> stages = paths.stages(ids, actor.person().id()).stream()
             .collect(Collectors.groupingBy(StageRow::pathId));
-        return rows.stream().map(row -> detail(row, stages.getOrDefault(row.pathId(), List.of()), courses)).toList();
+        Instant now = Instant.now();
+        return rows.stream().map(row -> detail(row, stages.getOrDefault(row.pathId(), List.of()), courses, now))
+            .toList();
     }
 
-    private static PathDetail detail(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses) {
-        List<PathStage> stages = stages(rows, courses);
+    private static PathDetail detail(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses,
+                                     Instant now) {
+        List<PathStage> stages = stages(rows, courses, now);
         List<PathCourse> all = stages.stream().flatMap(stage -> stage.courses().stream()).toList();
         PathStage open = openStage(stages);
         String state = ProgressStatus.IN_PROGRESS;
@@ -96,14 +100,14 @@ public class LearningPathService {
             state = ProgressStatus.NOT_STARTED;
         }
         return new PathDetail(path.pathId(), path.name(), path.description(), path.audience(), state,
-            requiredDone(all), requiredTotal(all), open == null ? null : nextCourseId(open), stages);
+            requiredDone(all), requiredTotal(all), open == null ? null : nextCourseId(open), path.own(), stages);
     }
 
     /**
      * Chặng xong khi mọi khóa bắt buộc đã xong; chặng chưa xong đầu tiên là chặng đang mở, các chặng chưa xong còn lại
      * chưa mở. Chặng sau có thể xong trước vì khóa học được bằng nguồn khác vẫn được tính.
      */
-    private static List<PathStage> stages(List<StageRow> rows, Map<Long, List<PathCourse>> courses) {
+    private static List<PathStage> stages(List<StageRow> rows, Map<Long, List<PathCourse>> courses, Instant now) {
         List<PathStage> stages = new ArrayList<>();
         Integer remaining = null;
         boolean opened = false;
@@ -123,8 +127,9 @@ public class LearningPathService {
                 remainingToUnlock = remaining;
                 remaining = null;
             }
+            boolean overdue = done < total && row.dueAt() != null && now.isAfter(row.dueAt());
             stages.add(new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), state, done, total,
-                remainingToUnlock, items));
+                remainingToUnlock, row.openedAt(), row.dueAt(), overdue, items));
         }
         return stages;
     }

@@ -915,8 +915,8 @@ lượt giao hay lần học. Lộ trình không chặn khóa nào; chặng `loc
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/me/learning/paths` | Danh sách `{pathId, name, audience, state, requiredDone, requiredTotal, currentStageName}` |
-| GET `/me/learning/paths/{pathId}` | Các chặng và khóa theo thứ tự, kèm `nextCourseId` |
+| GET `/me/learning/paths` | Danh sách `{pathId, name, audience, state, requiredDone, requiredTotal, currentStageName, own}` |
+| GET `/me/learning/paths/{pathId}` | Các chặng và khóa theo thứ tự, kèm `own` và `nextCourseId` |
 
 Quy tắc, đều do backend tính:
 
@@ -924,7 +924,10 @@ Quy tắc, đều do backend tính:
   làm mất trạng thái này.
 - **Chặng** `completed` khi mọi khóa `required` hoàn thành; chặng chưa xong đầu tiên là `open`, các chặng chưa xong sau
   đó là `locked`. `required` là của lộ trình, không phải `defaultRequirement` của khóa.
-- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên sau chặng `open`. `dueDays` là số ngày dự kiến, không phải hạn.
+- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên sau chặng `open`. `dueDays` là số ngày của chặng, không phải hạn.
+- `own` là `true` khi người gọi đang theo hoặc đã xong lộ trình của nhóm; `false` là chỉ xem để tham khảo. Trong lộ trình
+  của mình, chặng đã mở có `openedAt`, `dueAt` (cuối ngày `Asia/Ho_Chi_Minh`, `null` khi chặng không đặt số ngày) và
+  `overdue`; quá hạn vẫn học tiếp được.
 - `action` là `study` (đã có lần học hoặc lượt giao mở được), `enroll` (được tự đăng ký) hoặc `null`. Khi `null`,
   `blockedReason` là `awaiting_assignment`, `not_started_yet` hoặc `unavailable`. Điều kiện phải khớp với bước mở khóa
   và tự đăng ký trong `LearningAssignmentService`: đổi một bên thì đổi cả `LearningPathRepository`.
@@ -965,10 +968,19 @@ màn hình, không cấp quyền.
   `stages[i].courses[j]`.
 - Mỗi lần phát hành ghi mọi tài khoản đang ở trong nhóm mà chưa có dòng vào `learning_path_members` với trạng thái
   `existing`, bất kể vai trò và trạng thái tài khoản. Phát hành chưa giao khóa cho ai.
+- **Tự giao cho người mới**: tác vụ nền chạy mỗi `app.learning.path-task.poll-interval` (mặc định 60 giây) trên các lộ trình
+  đang dùng. Người ở trong nhóm, chưa có dòng thành viên và đủ điều kiện được giao học (tài khoản hoạt động, vai trò
+  `LEARNER`, đã đổi mật khẩu tạm) thành `active` và được mở chặng 1. Hạn là ngày mở cộng số ngày của chặng, cuối ngày giờ
+  Việt Nam. Khóa bắt buộc giao `mandatory` kèm hạn, khóa tự chọn giao `optional` không hạn; khóa đã từng hoàn thành hoặc
+  đang không dùng được thì không giao.
+- Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
+  (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
+  mọi chức năng khác vẫn chạy.
 - Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.
 - `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
 - Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
-- Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`. Nhóm có lộ trình không xóa được.
+- Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`; tác vụ nền ghi
+  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED` với người thực hiện `SYSTEM`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

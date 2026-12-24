@@ -566,6 +566,7 @@ public final class LearningCodes {
         public static final String MODULE_DELETED = "LEARNING_MODULE_DELETED";
         public static final String PATH_ARCHIVED = "LEARNING_PATH_ARCHIVED";
         public static final String PATH_CREATED = "LEARNING_PATH_CREATED";
+        public static final String PATH_MEMBER_STARTED = "LEARNING_PATH_MEMBER_STARTED";
         public static final String PATH_PUBLISHED = "LEARNING_PATH_PUBLISHED";
         public static final String PATH_SAVED = "LEARNING_PATH_SAVED";
         public static final String PROGRAM_COPIED = "LEARNING_PROGRAM_COPIED";

@@ -25,12 +25,18 @@ import vn.com.coreacademy.learning.constants.LearningCodes.ShareStatus;
 @Repository
 @RequiredArgsConstructor
 public class LearningPathRepository {
+    /** Người đã rời nhóm hoặc bị thu hồi chỉ còn xem lộ trình để tham khảo, như người có mặt từ trước. */
+    private static final List<String> OWN_STATES = List.of(PathMemberState.ACTIVE, PathMemberState.COMPLETED);
+
     private final EntityManager entityManager;
 
-    public record PathRow(Long pathId, String name, String description, String audience) {
+    /** own: người này đang theo hoặc đã xong lộ trình của nhóm. */
+    public record PathRow(Long pathId, String name, String description, String audience, boolean own) {
     }
 
-    public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays) {
+    /** openedAt, dueAt chỉ có ở chặng đã mở trong lộ trình của chính người này. */
+    public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays,
+                           Instant openedAt, Instant dueAt) {
     }
 
     /**
@@ -53,29 +59,35 @@ public class LearningPathRepository {
     /** Lộ trình đang dùng của đơn vị, và lộ trình đã ngừng mà người này còn đang theo. */
     public List<PathRow> visible(Long orgId, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select p.path_id, p.name, p.description, p.audience
+            select p.path_id, p.name, p.description, p.audience, coalesce(m.state in (:own), false)
             from learning_hub.learning_paths p
+            left join learning_hub.learning_path_members m on m.path_id = p.path_id and m.user_id = :user
             where p.owner_org_id = :org
-              and (p.status = :published
-                or (p.status = :archived and exists (
-                    select 1 from learning_hub.learning_path_members m
-                    where m.path_id = p.path_id and m.user_id = :user and m.state = :active)))
+              and (p.status = :published or (p.status = :archived and m.state = :active))
             order by p.name, p.path_id
             """, PathRow.class)
             .setParameter("org", orgId)
             .setParameter("user", userId)
             .setParameter("published", PathStatus.PUBLISHED)
             .setParameter("archived", PathStatus.ARCHIVED)
-            .setParameter("active", PathMemberState.ACTIVE));
+            .setParameter("active", PathMemberState.ACTIVE)
+            .setParameter("own", OWN_STATES));
     }
 
-    public List<StageRow> stages(Collection<Long> pathIds) {
+    public List<StageRow> stages(Collection<Long> pathIds, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select stage_id, path_id, name, description, due_days
-            from learning_hub.learning_path_stages
-            where path_id in (:paths)
-            order by path_id, sort_no
-            """, StageRow.class).setParameter("paths", pathIds));
+            select st.stage_id, st.path_id, st.name, st.description, st.due_days, sp.opened_at, sp.due_at
+            from learning_hub.learning_path_stages st
+            left join learning_hub.learning_path_members m
+                on m.path_id = st.path_id and m.user_id = :user and m.state in (:own)
+            left join learning_hub.learning_path_stage_progress sp
+                on sp.path_member_id = m.path_member_id and sp.stage_id = st.stage_id
+            where st.path_id in (:paths)
+            order by st.path_id, st.sort_no
+            """, StageRow.class)
+            .setParameter("paths", pathIds)
+            .setParameter("user", userId)
+            .setParameter("own", OWN_STATES));
     }
 
     /**
