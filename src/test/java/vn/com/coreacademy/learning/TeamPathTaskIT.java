@@ -26,6 +26,8 @@ import vn.com.coreacademy.learning.config.LearningPathTaskProperties;
 import vn.com.coreacademy.learning.service.LearningPathMemberService;
 import vn.com.coreacademy.learning.service.LearningPathMemberService.RunResult;
 import vn.com.coreacademy.learning.service.LearningPathTask;
+import vn.com.coreacademy.scorm.dto.ScormDtos.RuntimeRequest;
+import vn.com.coreacademy.scorm.service.ScormService;
 import vn.com.coreacademy.security.SecurityConstants;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,13 +37,14 @@ import static vn.com.coreacademy.assessment.support.AssessmentFixtures.ADMIN;
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.unique;
 
 /**
- * Tác vụ nền của lộ trình nhóm: ai là người mới và họ được giao gì. Mỗi ca dùng nhóm riêng, gọi thẳng một lượt với thời
+ * Tác vụ nền của lộ trình nhóm: ai là người mới, họ được giao gì và khi nào sang chặng tiếp theo. Mỗi ca dùng nhóm riêng, gọi thẳng một lượt với thời
  * điểm cho trước và kiểm qua API của học viên và API giao học.
  */
 class TeamPathTaskIT extends AssessmentIntegrationTest {
     private static final String TEMPORARY = "Temp@123";
     private static final String PASSWORD = "Demo@456";
     private static final Instant NOW = Instant.parse("2026-01-05T03:00:00Z");
+    private static final Instant LATER = Instant.parse("2026-02-10T03:00:00Z");
 
     @Autowired
     private MockMvc mvc;
@@ -54,6 +57,9 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
 
     @Autowired
     private LearningPathMemberService members;
+
+    @Autowired
+    private ScormService scorm;
 
     private ApiClient api;
     private AssessmentFixtures fixtures;
@@ -183,8 +189,8 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         publishedPath(team, stage(7, course, true));
         String joined = member(team);
 
-        assertThat(run()).isEqualTo(new RunResult(1, 0));
-        assertThat(members.reconcileAll(NOW.plus(1, ChronoUnit.DAYS))).isEqualTo(new RunResult(0, 0));
+        assertThat(run()).isEqualTo(new RunResult(1, 1, 0));
+        assertThat(members.reconcileAll(NOW.plus(1, ChronoUnit.DAYS))).isEqualTo(new RunResult(0, 0, 0));
 
         assertThat(obligations(joined, course)).containsExactly("mandatory until 2026-01-12T16:59:59Z");
     }
@@ -220,7 +226,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
             for each row when (new.user_id = '%s') execute function learning_hub.refuse_member()
             """.formatted(failing));
         try {
-            assertThat(run()).isEqualTo(new RunResult(1, 1));
+            assertThat(run()).isEqualTo(new RunResult(1, 1, 1));
             assertThat(obligation(other, course)).isNotNull();
             assertThat(obligation(failing, course)).isNull();
             assertThat(member(team)).as("tạo tài khoản khi tác vụ đang lỗi").isNotNull();
@@ -228,7 +234,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
             jdbc.execute("drop function learning_hub.refuse_member() cascade");
         }
 
-        assertThat(run()).isEqualTo(new RunResult(2, 0));
+        assertThat(run()).isEqualTo(new RunResult(2, 2, 0));
         assertThat(obligations(failing, course)).hasSize(1);
     }
 
@@ -246,8 +252,268 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(obligation(joined, course)).isEqualTo("mandatory until null");
     }
 
+    @Test
+    void finishingAStageOpensTheNextOneWithItsOwnDueDate() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course optional = fixtures.course();
+        Course second = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true, optional, false), stage(3, second, true));
+        String joined = member(team);
+        run();
+
+        complete(joined, first);
+        members.reconcileAll(LATER);
+
+        assertThat(states(path(joined, path))).containsExactly("completed", "open");
+        JsonNode next = path(joined, path).path("stages").get(1);
+        assertThat(next.path("openedAt").asText()).isEqualTo("2026-02-10T03:00:00Z");
+        assertThat(next.path("dueAt").asText()).isEqualTo("2026-02-13T16:59:59Z");
+        assertThat(obligation(joined, second)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+        assertThat(obligation(joined, optional)).as("khóa tự chọn của chặng đã xong vẫn học được")
+            .isEqualTo("optional until null");
+    }
+
+    @Test
+    void betweenTwoStagesTheMapSaysTheNextOneIsOpeningSoon() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course second = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(3, second, true),
+            stage(3, fixtures.course(), true));
+        String joined = member(team);
+        run();
+        assertThat(openingSoon(path(joined, path))).containsExactly(false, false, false);
+
+        complete(joined, first);
+
+        JsonNode between = path(joined, path);
+        assertThat(states(between)).as("chặng đã ghi là đang mở").containsExactly("open", "locked", "locked");
+        assertThat(openingSoon(between)).containsExactly(false, true, false);
+        assertThat(between.path("stages").get(1).path("remainingToUnlock").isNull()).isTrue();
+        assertThat(between.path("stages").get(0).path("overdue").asBoolean()).as("đã học xong").isFalse();
+
+        run();
+        assertThat(states(path(joined, path))).containsExactly("completed", "open", "locked");
+        assertThat(openingSoon(path(joined, path))).containsExactly(false, false, false);
+        assertThat(path(joined, path).path("stages").get(2).path("remainingToUnlock").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void aFinalExamAndAScormLessonAlsoLeadToTheNextStage() throws Exception {
+        long team = team();
+        Course exam = fixtures.course();
+        long quiz = finalExam(exam);
+        Course scormCourse = fixtures.course();
+        long scormPackage = scormLesson(scormCourse);
+        Course last = fixtures.course();
+        long path = publishedPath(team, stage(7, exam, true), stage(7, scormCourse, true), stage(7, last, true));
+        String joined = member(team);
+        run();
+
+        complete(joined, exam);
+        run();
+        assertThat(states(path(joined, path))).as("còn bài thi cuối khóa").containsExactly("open", "locked", "locked");
+
+        passExam(joined, quiz);
+        run();
+        assertThat(states(path(joined, path))).containsExactly("completed", "open", "locked");
+
+        completeScorm(joined, scormCourse, scormPackage);
+        run();
+        assertThat(states(path(joined, path))).containsExactly("completed", "completed", "open");
+        assertThat(obligation(joined, last)).isNotNull();
+    }
+
+    @Test
+    void aStageAlreadyDoneIsRecordedAndPassedOverInTheSameRun() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course known = fixtures.course();
+        Course extra = fixtures.course();
+        Course last = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, known, true, extra, false),
+            stage(3, last, true));
+        String joined = member(team);
+        fixtures.assign(known.id(), known.revisionId(), joined);
+        complete(joined, known);
+        run();
+        assertThat(states(path(joined, path))).containsExactly("open", "locked", "locked");
+
+        complete(joined, first);
+        members.reconcileAll(LATER);
+
+        JsonNode mine = path(joined, path);
+        assertThat(states(mine)).containsExactly("completed", "completed", "open");
+        assertThat(mine.path("stages").get(1).path("openedAt").asText()).isEqualTo("2026-02-10T03:00:00Z");
+        assertThat(obligations(joined, known)).as("chỉ còn lượt giao tay cũ").containsExactly(
+            "mandatory until 2099-12-31T16:59:59Z");
+        assertThat(obligation(joined, extra)).isEqualTo("optional until null");
+        assertThat(obligation(joined, last)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+    }
+
+    @Test
+    void aLateLearnerGoesOnStudyingAndTheNextStageStillOpens() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course second = fixtures.course();
+        long path = publishedPath(team, stage(1, first, true), stage(1, second, true));
+        String joined = member(team);
+        run();
+        JsonNode late = path(joined, path);
+        assertThat(late.path("stages").get(0).path("overdue").asBoolean()).isTrue();
+        assertThat(actions(late)).startsWith("study");
+
+        complete(joined, first);
+        members.reconcileAll(LATER);
+
+        assertThat(states(path(joined, path))).containsExactly("completed", "open");
+        assertThat(obligation(joined, second)).isEqualTo("mandatory until 2026-02-11T16:59:59Z");
+    }
+
+    @Test
+    void aPausedCourseHoldsItsStageUntilItIsBack() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course paused = fixtures.course();
+        Course other = fixtures.course();
+        Course last = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, paused, true, other, true),
+            stage(7, last, true));
+        String joined = member(team);
+        run();
+        complete(joined, first);
+        courseState(paused, "paused");
+
+        run();
+        assertThat(obligation(joined, paused)).isNull();
+        complete(joined, other);
+        run();
+        JsonNode waiting = path(joined, path);
+        assertThat(states(waiting)).containsExactly("completed", "open", "locked");
+        assertThat(openingSoon(waiting)).containsExactly(false, false, false);
+        assertThat(waiting.path("stages").get(1).path("courses").get(0).path("blockedReason").asText())
+            .isEqualTo("unavailable");
+
+        courseState(paused, "active");
+        members.reconcileAll(LATER);
+        assertThat(obligation(joined, paused)).as("hạn của chặng, không phải của lượt này")
+            .isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+
+        complete(joined, paused);
+        members.reconcileAll(LATER);
+        assertThat(states(path(joined, path))).containsExactly("completed", "completed", "open");
+    }
+
+    @Test
+    void aCompletedPathStaysCompleted() throws Exception {
+        long team = team();
+        Course only = fixtures.course();
+        long path = publishedPath(team, stage(7, only, true));
+        String joined = member(team);
+        run();
+        complete(joined, only);
+        run();
+        assertThat(path(joined, path).path("state").asText()).isEqualTo("completed");
+
+        // Chưa sửa được lộ trình đang dùng qua API; chèn thẳng để có khóa bắt buộc thêm sau khi đã xong.
+        jdbc.update("""
+            insert into learning_hub.learning_path_courses (path_id, stage_id, course_id, is_required, sort_no,
+                created_by, updated_by)
+            select path_id, stage_id, ?, true, 2, created_by, updated_by
+            from learning_hub.learning_path_courses where path_id = ?
+            """, fixtures.course().id(), path);
+
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 0, 0));
+        JsonNode mine = path(joined, path);
+        assertThat(mine.path("own").asBoolean()).isTrue();
+        assertThat(mine.path("state").asText()).isEqualTo("completed");
+        assertThat(states(mine)).containsExactly("completed");
+        assertThat(openingSoon(mine)).containsExactly(false);
+    }
+
+    @Test
+    void aLearnerCanFinishARetiredPathButNobodyNewIsAdded() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course second = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(3, second, true));
+        String joined = member(team);
+        run();
+        api.ok(ADMIN, api.post(Map.of("expectedVersion", api.ok(ADMIN, get("/api/v1/learning-paths/{p}", path))
+            .path("rowVersion").asLong()), "/api/v1/learning-paths/{p}/archive", path));
+        String tooLate = member(team);
+
+        complete(joined, first);
+        members.reconcileAll(LATER);
+        assertThat(states(path(joined, path))).containsExactly("completed", "open");
+        assertThat(obligation(joined, second)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+        assertThat(obligation(tooLate, first)).isNull();
+
+        complete(joined, second);
+        members.reconcileAll(LATER);
+        assertThat(path(joined, path).path("state").asText()).isEqualTo("completed");
+        api.error(tooLate, get("/api/v1/me/learning/paths/{p}", path), "LEARNING-NOT_FOUND");
+    }
+
     private RunResult run() {
         return members.reconcileAll(NOW);
+    }
+
+    private void courseState(Course course, String status) {
+        long version = api.ok(ADMIN, get("/api/v1/courses/{c}", course.id())).path("course").path("rowVersion")
+            .asLong();
+        api.ok(ADMIN, api.patch(Map.of("expectedVersion", version, "status", status), "/api/v1/courses/{c}/state",
+            course.id()));
+    }
+
+    private long finalExam(Course course) {
+        Map<String, Object> body = AssessmentFixtures.quizBody(course.id());
+        body.put("quizType", "FINAL_EXAM");
+        long competency = fixtures.competency();
+        long quiz = fixtures.quiz(body, List.of(fixtures.question(course.id(), competency, "SINGLE", 0),
+            fixtures.question(course.id(), competency, "SINGLE", 0)), true);
+        jdbc.update("update learning_hub.course_completion_rules set final_quiz_id = ? where revision_id = ?", quiz,
+            course.revisionId());
+        return quiz;
+    }
+
+    private void passExam(String user, long quiz) {
+        JsonNode attempt = api.ok(user, api.post(Map.of(), "/api/v1/me/quizzes/{id}/attempts", quiz));
+        long id = attempt.path("attemptId").asLong();
+        JsonNode question = attempt.path("questions").get(0);
+        api.ok(user, api.patch(Map.of("selectedOptionIds", List.of(question.path("options").get(0).path("id")
+            .asLong())), "/api/v1/me/quiz-attempts/{a}/questions/{q}", id,
+            question.path("attemptQuestionId").asLong()));
+        api.ok(user, api.post(Map.of(), "/api/v1/me/quiz-attempts/{id}/submit", id));
+    }
+
+    /** Đổi bài duy nhất của khóa thành bài SCORM; gói chèn thẳng vì test không có kho file. */
+    private long scormLesson(Course course) {
+        long scormPackage = jdbc.queryForObject("""
+            insert into learning_hub.scorm_packages (owner_org_id, uploaded_by, title, original_name,
+                launch_path, files, size_bytes, file_count, published)
+            select owner_org_id, owner_user_id, 'SCORM test', 'test.zip', 'index.html', '{}', 1, 1, true
+            from learning_hub.courses where course_id = ? returning package_id
+            """, Long.class, course.id());
+        jdbc.update("""
+            update learning_hub.course_lessons set lesson_type = 'scorm', scorm_package_id = ? where lesson_id = ?
+            """, scormPackage, course.lessonId());
+        return scormPackage;
+    }
+
+    private void completeScorm(String user, Course course, long scormPackage) throws Exception {
+        JsonNode launch = learningCall(user, api.post(Map.of("preview", false, "enrollmentId",
+            enrollment(user, course), "lessonId", course.lessonId()), "/api/v1/scorm/packages/{id}/launch",
+            scormPackage));
+        String token = launch.path("launchUrl").asText().split("/scorm-player/")[1].split("/")[0];
+        scorm.runtime(token, new RuntimeRequest(1, Map.of("cmi.core.lesson_status", "completed"), false));
+    }
+
+    private long enrollment(String user, Course course) {
+        return jdbc.queryForObject("""
+            select enrollment_id from learning_hub.course_enrollments where course_id = ? and user_id = ?
+            """, Long.class, course.id(), user);
     }
 
     private void status(String user, String status) {
@@ -256,9 +522,7 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
 
     /** Học hết khối duy nhất của khóa fixture; phiên học yêu cầu claim auth-version như access token thật. */
     private void complete(String user, Course course) throws Exception {
-        long enrollment = jdbc.queryForObject("""
-            select enrollment_id from learning_hub.course_enrollments where course_id = ? and user_id = ?
-            """, Long.class, course.id(), user);
+        long enrollment = enrollment(user, course);
         long block = jdbc.queryForObject("select block_id from learning_hub.lesson_blocks where lesson_id = ?",
             Long.class, course.lessonId());
         JsonNode session = learningCall(user, api.post(Map.of("enrollmentId", enrollment, "blockId", block,
@@ -342,6 +606,21 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         path.path("stages").forEach(stage -> stage.path("courses").forEach(course ->
             actions.add(course.path("action").isNull() ? null : course.path("action").asText())));
         return actions;
+    }
+
+    private static List<String> states(JsonNode path) {
+        List<String> states = new ArrayList<>();
+        path.path("stages").forEach(stage -> states.add(stage.path("state").asText()));
+        return states;
+    }
+
+    private static List<Boolean> openingSoon(JsonNode path) {
+        List<Boolean> flags = new ArrayList<>();
+        path.path("stages").forEach(stage -> {
+            assertThat(stage.has("openingSoon")).isTrue();
+            flags.add(stage.path("openingSoon").asBoolean());
+        });
+        return flags;
     }
 
     /** Nghĩa vụ còn hiệu lực của một người với một khóa, đọc qua API giao học; null khi chưa được giao. */

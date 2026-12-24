@@ -30,13 +30,14 @@ public class LearningPathRepository {
 
     private final EntityManager entityManager;
 
-    /** own: người này đang theo hoặc đã xong lộ trình của nhóm. */
-    public record PathRow(Long pathId, String name, String description, String audience, boolean own) {
+    /** own: người này đang theo hoặc đã xong lộ trình của nhóm; completed: đã xong, lấy từ trạng thái thành viên. */
+    public record PathRow(Long pathId, String name, String description, String audience, boolean own,
+                          boolean completed) {
     }
 
-    /** openedAt, dueAt chỉ có ở chặng đã mở trong lộ trình của chính người này. */
+    /** openedAt, dueAt, completedAt chỉ có ở chặng đã mở trong lộ trình của chính người này. */
     public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays,
-                           Instant openedAt, Instant dueAt) {
+                           Instant openedAt, Instant dueAt, Instant completedAt) {
     }
 
     /**
@@ -56,27 +57,29 @@ public class LearningPathRepository {
                             boolean optional) {
     }
 
-    /** Lộ trình đang dùng của đơn vị, và lộ trình đã ngừng mà người này còn đang theo. */
+    /** Lộ trình đang dùng của đơn vị, và lộ trình đã ngừng mà người này đang theo hoặc đã xong. */
     public List<PathRow> visible(Long orgId, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select p.path_id, p.name, p.description, p.audience, coalesce(m.state in (:own), false)
+            select p.path_id, p.name, p.description, p.audience, coalesce(m.state in (:own), false),
+                   coalesce(m.state = :completed, false)
             from learning_hub.learning_paths p
             left join learning_hub.learning_path_members m on m.path_id = p.path_id and m.user_id = :user
             where p.owner_org_id = :org
-              and (p.status = :published or (p.status = :archived and m.state = :active))
+              and (p.status = :published or (p.status = :archived and m.state in (:own)))
             order by p.name, p.path_id
             """, PathRow.class)
             .setParameter("org", orgId)
             .setParameter("user", userId)
             .setParameter("published", PathStatus.PUBLISHED)
             .setParameter("archived", PathStatus.ARCHIVED)
-            .setParameter("active", PathMemberState.ACTIVE)
+            .setParameter("completed", PathMemberState.COMPLETED)
             .setParameter("own", OWN_STATES));
     }
 
     public List<StageRow> stages(Collection<Long> pathIds, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select st.stage_id, st.path_id, st.name, st.description, st.due_days, sp.opened_at, sp.due_at
+            select st.stage_id, st.path_id, st.name, st.description, st.due_days, sp.opened_at, sp.due_at,
+                   sp.completed_at
             from learning_hub.learning_path_stages st
             left join learning_hub.learning_path_members m
                 on m.path_id = st.path_id and m.user_id = :user and m.state in (:own)

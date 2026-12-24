@@ -924,7 +924,12 @@ Quy tắc, đều do backend tính:
   làm mất trạng thái này.
 - **Chặng** `completed` khi mọi khóa `required` hoàn thành; chặng chưa xong đầu tiên là `open`, các chặng chưa xong sau
   đó là `locked`. `required` là của lộ trình, không phải `defaultRequirement` của khóa.
-- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên sau chặng `open`. `dueDays` là số ngày của chặng, không phải hạn.
+  Đây là cách tính của lộ trình chỉ để tham khảo.
+- Trong lộ trình của mình (`own`), trạng thái chặng theo dữ liệu đã lưu: đã ghi xong thì giữ `completed`, đã mở thì giữ
+  `open`, chưa mở là `locked`. Học xong chặng đang mở mà tác vụ nền chưa chạy tới thì chặng `locked` kế tiếp có
+  `openingSoon = true` ("sẽ mở trong ít phút"). Lộ trình chỉ `completed` khi tác vụ nền đã ghi, và từ đó giữ nguyên.
+- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên khi chặng `open` còn khóa bắt buộc chưa xong. `dueDays` là số ngày
+  của chặng, không phải hạn.
 - `own` là `true` khi người gọi đang theo hoặc đã xong lộ trình của nhóm; `false` là chỉ xem để tham khảo. Trong lộ trình
   của mình, chặng đã mở có `openedAt`, `dueAt` (cuối ngày `Asia/Ho_Chi_Minh`, `null` khi chặng không đặt số ngày) và
   `overdue`; quá hạn vẫn học tiếp được.
@@ -934,7 +939,7 @@ Quy tắc, đều do backend tính:
 - `nextCourseId` lấy trong chặng `open`: khóa bắt buộc trước, đang học trước, rồi theo thứ tự; `null` khi chưa khóa nào
   mở được.
 - Lộ trình của nhóm khi phát hành hiện cho mọi học viên của đơn vị để tham khảo.
-- Lộ trình nháp, của đơn vị khác, không tồn tại, hoặc đã ngừng dùng mà người gọi không theo đều trả `LEARNING-NOT_FOUND`.
+- Lộ trình nháp, của đơn vị khác, không tồn tại, hoặc đã ngừng dùng mà người gọi không theo và chưa hoàn thành đều trả `LEARNING-NOT_FOUND`.
 
 Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Lộ trình của cả đơn vị không có màn quản
 trị: nạp, phát hành và gỡ bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
@@ -973,6 +978,11 @@ màn hình, không cấp quyền.
   `LEARNER`, đã đổi mật khẩu tạm) thành `active` và được mở chặng 1. Hạn là ngày mở cộng số ngày của chặng, cuối ngày giờ
   Việt Nam. Khóa bắt buộc giao `mandatory` kèm hạn, khóa tự chọn giao `optional` không hạn; khóa đã từng hoàn thành hoặc
   đang không dùng được thì không giao.
+- **Sang chặng tiếp theo**: cùng tác vụ đó xét người đang `active`, kể cả ở lộ trình đã ngừng dùng. Mọi khóa bắt buộc của
+  chặng đang mở đã hoàn thành thì ghi chặng xong và mở chặng kế tiếp với hạn riêng; chặng đã xong sẵn được ghi và đi qua
+  trong cùng lượt; hết chặng thì thành viên `completed` và không bị xét lại. Quá hạn không chặn gì. Khóa đang tạm dừng hoặc
+  chưa xuất bản giữ chặng lại; khi khóa dùng được, lượt sau giao với hạn của chặng. Chỉ người có việc cần làm mới được chọn.
+- Mỗi lượt có thay đổi ghi log `Learning path run finished added= opened= failed=`.
 - Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
   (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
   mọi chức năng khác vẫn chạy.

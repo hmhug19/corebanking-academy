@@ -27,7 +27,7 @@ import vn.com.coreacademy.learning.entity.LearningPathStage;
 @RequiredArgsConstructor
 public class LearningPathAdminRepository {
     /** Khóa và danh mục của bản đang xuất bản; tên bảng tắt dùng chung cho các câu bên dưới. */
-    private static final String PUBLISHED_COURSE = """
+    static final String PUBLISHED_COURSE = """
         from learning_hub.courses c
         left join learning_hub.course_revisions r on r.revision_id = c.published_revision_id
         left join learning_hub.training_programs p on p.program_id = r.program_id
@@ -40,6 +40,12 @@ public class LearningPathAdminRepository {
         coalesce(p.status = :catalogPublished and f.status = :catalogPublished, false)
             and (r.module_id is null or coalesce(m.status = :catalogPublished, false))
         """;
+
+    /** Khóa giao được, chưa xét đơn vị sở hữu; bằng điều kiện để issue của courseRows là null. */
+    static final String USABLE_COURSE = """
+        c.lifecycle_status = :courseActive and r.state = :revisionPublished
+            and %s
+        """.formatted(CATALOG_OPEN);
 
     private final EntityManager entityManager;
 
@@ -169,8 +175,8 @@ public class LearningPathAdminRepository {
 
     private static NativeSearchQuery usable(Long orgId) {
         NativeSearchQuery sql = new NativeSearchQuery(PUBLISHED_COURSE);
-        sql.and("c.owner_org_id = :org and c.lifecycle_status = :courseActive and r.state = :revisionPublished");
-        sql.and(CATALOG_OPEN);
+        sql.and("c.owner_org_id = :org");
+        sql.and(USABLE_COURSE);
         sql.bind("org", orgId);
         sql.bind("courseActive", CourseStatus.ACTIVE);
         sql.bind("revisionPublished", RevisionState.PUBLISHED);

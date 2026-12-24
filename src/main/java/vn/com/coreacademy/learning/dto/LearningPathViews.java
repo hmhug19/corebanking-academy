@@ -6,7 +6,10 @@ import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
-/** Lộ trình học dưới góc nhìn của một học viên. Mọi trạng thái tính khi đọc từ các lần học, không lưu riêng. */
+/**
+ * Lộ trình học dưới góc nhìn của một học viên. Trạng thái khóa tính khi đọc từ các lần học; trạng thái chặng lấy từ
+ * chặng đã lưu với lộ trình của chính học viên, và tính khi đọc với lộ trình chỉ để tham khảo.
+ */
 public final class LearningPathViews {
     private LearningPathViews() {
     }
@@ -41,12 +44,14 @@ public final class LearningPathViews {
         String name,
         String description,
         @Schema(description = "Số ngày của chặng, chưa phải hạn học (xem dueAt); null khi không đặt.") Integer dueDays,
-        @Schema(description = "locked, open hoặc completed. locked không chặn khóa mà học viên học được bằng nguồn khác.")
+        @Schema(description = "locked, open hoặc completed. locked không chặn khóa học được bằng nguồn khác.")
         String state,
         int requiredDone,
         int requiredTotal,
         @Schema(description = "Số khóa bắt buộc còn lại ở chặng đang mở; chỉ có ở chặng chưa mở đầu tiên sau nó.")
         Integer remainingToUnlock,
+        @Schema(description = "Chặng tiếp theo của lộ trình của mình đã đủ điều kiện, sẽ mở trong ít phút.")
+        boolean openingSoon,
         @Schema(description = "Lúc chặng mở cho người gọi; null khi chưa mở hoặc lộ trình chỉ để tham khảo.")
         Instant openedAt,
         @Schema(description = "Hạn của chặng, cuối ngày Asia/Ho_Chi_Minh; null khi không có hạn hoặc chưa mở.")

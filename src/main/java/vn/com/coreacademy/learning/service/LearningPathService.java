@@ -30,7 +30,7 @@ import vn.com.coreacademy.learning.repository.LearningPathRepository.StageRow;
 
 /**
  * Lộ trình học của người gọi, chỉ đọc: không giao khóa, không đặt hạn và không chặn khóa nào. Học viên thấy lộ trình đã
- * phát hành của đúng đơn vị mình, và lộ trình đã ngừng dùng mà mình còn đang theo; mọi lộ trình khác đều trả
+ * phát hành của đúng đơn vị mình, và lộ trình đã ngừng dùng mà mình đang theo hoặc đã xong; mọi lộ trình khác đều trả
  * LEARNING-NOT_FOUND để câu trả lời không lộ ra là trường hợp nào. Tiến độ tính từ các lần học, gồm cả khóa hoàn thành
  * trước khi có lộ trình.
  */
@@ -90,11 +90,11 @@ public class LearningPathService {
 
     private static PathDetail detail(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses,
                                      Instant now) {
-        List<PathStage> stages = stages(rows, courses, now);
+        List<PathStage> stages = stages(path, rows, courses, now);
         List<PathCourse> all = stages.stream().flatMap(stage -> stage.courses().stream()).toList();
         PathStage open = openStage(stages);
         String state = ProgressStatus.IN_PROGRESS;
-        if (open == null && !stages.isEmpty()) {
+        if (path.own() ? path.completed() : open == null && !stages.isEmpty()) {
             state = ProgressStatus.COMPLETED;
         } else if (all.stream().allMatch(course -> ProgressStatus.NOT_STARTED.equals(course.state()))) {
             state = ProgressStatus.NOT_STARTED;
@@ -104,34 +104,62 @@ public class LearningPathService {
     }
 
     /**
-     * Chặng xong khi mọi khóa bắt buộc đã xong; chặng chưa xong đầu tiên là chặng đang mở, các chặng chưa xong còn lại
-     * chưa mở. Chặng sau có thể xong trước vì khóa học được bằng nguồn khác vẫn được tính.
+     * Chặng đầu tiên chưa mở cho biết còn bao nhiêu khóa bắt buộc, hoặc sắp mở khi các chặng đang mở đã học xong mà tác
+     * vụ nền chưa chạy tới.
      */
-    private static List<PathStage> stages(List<StageRow> rows, Map<Long, List<PathCourse>> courses, Instant now) {
+    private static List<PathStage> stages(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses,
+                                          Instant now) {
+        List<String> states = path.own() ? storedStates(rows) : computedStates(rows, courses);
+        int remaining = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            if (PathStageState.OPEN.equals(states.get(i))) {
+                List<PathCourse> items = courses.getOrDefault(rows.get(i).stageId(), List.of());
+                remaining += requiredTotal(items) - requiredDone(items);
+            }
+        }
+
         List<PathStage> stages = new ArrayList<>();
-        Integer remaining = null;
-        boolean opened = false;
-        for (StageRow row : rows) {
+        int next = states.indexOf(PathStageState.LOCKED);
+        for (int i = 0; i < rows.size(); i++) {
+            StageRow row = rows.get(i);
             List<PathCourse> items = courses.getOrDefault(row.stageId(), List.of());
             int done = requiredDone(items);
             int total = requiredTotal(items);
-            String state = PathStageState.LOCKED;
-            Integer remainingToUnlock = null;
-            if (done == total) {
-                state = PathStageState.COMPLETED;
-            } else if (!opened) {
-                state = PathStageState.OPEN;
-                opened = true;
-                remaining = total - done;
-            } else {
-                remainingToUnlock = remaining;
-                remaining = null;
-            }
-            boolean overdue = done < total && row.dueAt() != null && now.isAfter(row.dueAt());
-            stages.add(new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), state, done, total,
-                remainingToUnlock, row.openedAt(), row.dueAt(), overdue, items));
+            boolean overdue = PathStageState.OPEN.equals(states.get(i)) && done < total && row.dueAt() != null
+                && now.isAfter(row.dueAt());
+            stages.add(new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), states.get(i), done,
+                total, i == next && remaining > 0 ? remaining : null,
+                i == next && remaining == 0 && path.own() && !path.completed(), row.openedAt(), row.dueAt(), overdue,
+                items));
         }
         return stages;
+    }
+
+    /** Lộ trình của chính học viên: chặng đã ghi xong thì giữ xong, đã mở thì giữ mở cho tới khi được ghi xong. */
+    private static List<String> storedStates(List<StageRow> rows) {
+        return rows.stream().map(row -> {
+            if (row.completedAt() != null) {
+                return PathStageState.COMPLETED;
+            }
+            return row.openedAt() == null ? PathStageState.LOCKED : PathStageState.OPEN;
+        }).toList();
+    }
+
+    /**
+     * Lộ trình tham khảo: chặng xong khi mọi khóa bắt buộc đã xong; chặng chưa xong đầu tiên là chặng đang mở, các
+     * chặng chưa xong còn lại chưa mở. Chặng sau có thể xong trước vì khóa học được bằng nguồn khác vẫn được tính.
+     */
+    private static List<String> computedStates(List<StageRow> rows, Map<Long, List<PathCourse>> courses) {
+        List<String> states = new ArrayList<>();
+        for (StageRow row : rows) {
+            List<PathCourse> items = courses.getOrDefault(row.stageId(), List.of());
+            if (requiredDone(items) == requiredTotal(items)) {
+                states.add(PathStageState.COMPLETED);
+            } else {
+                states.add(states.contains(PathStageState.OPEN) ? PathStageState.LOCKED : PathStageState.OPEN);
+            }
+        }
+        return states;
     }
 
     private static PathCourse course(CourseRow row) {

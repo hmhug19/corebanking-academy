@@ -1,14 +1,23 @@
 package vn.com.coreacademy.learning.repository;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import jakarta.persistence.EntityManager;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
+import vn.com.coreacademy.learning.constants.LearningCodes.CatalogStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.CourseStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
 import vn.com.coreacademy.learning.entity.LearningPathMember;
+import vn.com.coreacademy.learning.entity.LearningPathStageProgress;
 
 /** Thành viên của lộ trình nhóm và những người tác vụ nền cần xét; quy tắc nằm ở LearningPathMemberService. */
 @Repository
@@ -36,6 +45,85 @@ public class LearningPathMemberRepository {
                 where m.path_id = p.path_id and m.user_id = u.user_id)
             order by p.path_id, u.user_id
             """, PathUser.class).setParameter("published", PathStatus.PUBLISHED).getResultList();
+    }
+
+    /**
+     * Người đang theo một lộ trình (kể cả lộ trình đã ngừng dùng) mà lượt này có việc: không còn chặng nào đang mở, có
+     * chặng đang mở đã xong mọi khóa bắt buộc, hoặc có khóa của chặng đã mở giờ giao được mà chưa giao. Người đang học
+     * dở hoặc đang chờ khóa tạm dừng không được chọn, nên một lượt bình thường không giữ khóa ghi. Điều kiện học xét
+     * như {@link #withoutMember}.
+     */
+    @SuppressWarnings("unchecked")
+    public List<PathUser> needingWork() {
+        return entityManager.createNativeQuery("""
+            select lp.path_id, lp.owner_team_id, u.user_id
+            from learning_hub.learning_path_members mb
+            join learning_hub.learning_paths lp on lp.path_id = mb.path_id and lp.status in (:running)
+            join learning_hub.users u on u.user_id = mb.user_id and u.team_id = lp.owner_team_id
+                and u.org_id = lp.owner_org_id
+            where mb.state = :active
+              and (
+                not exists (
+                    select 1 from learning_hub.learning_path_stage_progress sp
+                    where sp.path_member_id = mb.path_member_id and sp.completed_at is null)
+                or exists (
+                    select 1 from learning_hub.learning_path_stage_progress sp
+                    where sp.path_member_id = mb.path_member_id and sp.completed_at is null
+                      and not exists (
+                        select 1 from learning_hub.learning_path_courses pc
+                        where pc.stage_id = sp.stage_id and pc.is_required
+                          and not exists (
+                            select 1 from learning_hub.course_enrollments e
+                            where e.course_id = pc.course_id and e.user_id = mb.user_id and e.status = :completed)))
+                or exists (
+                    select 1
+                    %s
+                    join learning_hub.learning_path_courses pc on pc.course_id = c.course_id
+                    join learning_hub.learning_path_stage_progress sp on sp.stage_id = pc.stage_id
+                    where sp.path_member_id = mb.path_member_id and c.owner_org_id = lp.owner_org_id
+                      and %s
+                      and not exists (
+                        select 1 from learning_hub.course_enrollments e
+                        where e.course_id = pc.course_id and e.user_id = mb.user_id and e.status = :completed)
+                      and not exists (
+                        select 1 from learning_hub.course_assignments a
+                        join learning_hub.assignment_recipients ar on ar.assignment_id = a.assignment_id
+                        where a.path_id = lp.path_id and a.course_id = pc.course_id and ar.user_id = mb.user_id
+                          and ar.status = :recipientActive))
+              )
+            order by lp.path_id, u.user_id
+            """.formatted(LearningPathAdminRepository.PUBLISHED_COURSE, LearningPathAdminRepository.USABLE_COURSE),
+            PathUser.class)
+            .setParameter("running", List.of(PathStatus.PUBLISHED, PathStatus.ARCHIVED))
+            .setParameter("active", PathMemberState.ACTIVE)
+            .setParameter("completed", ProgressStatus.COMPLETED)
+            .setParameter("courseActive", CourseStatus.ACTIVE)
+            .setParameter("revisionPublished", RevisionState.PUBLISHED)
+            .setParameter("catalogPublished", CatalogStatus.PUBLISHED)
+            .setParameter("recipientActive", RecipientStatus.ACTIVE)
+            .getResultList();
+    }
+
+    public List<LearningPathStageProgress> stageProgress(Long memberId) {
+        return entityManager.createQuery("""
+            select p
+            from LearningPathStageProgress p
+            where p.pathMemberId = :member
+            """, LearningPathStageProgress.class).setParameter("member", memberId).getResultList();
+    }
+
+    /** Khóa của lộ trình mà người này từng hoàn thành, ở bất kỳ lần học hoặc phiên bản nào. */
+    public Set<Long> completedCourses(Long pathId, String userId) {
+        return new HashSet<>(entityManager.createQuery("""
+            select e.courseId
+            from CourseEnrollment e
+            where e.userId = :user and e.status = :completed
+              and e.courseId in (select c.courseId from LearningPathCourse c where c.pathId = :path)
+            """, Long.class)
+            .setParameter("user", userId)
+            .setParameter("completed", ProgressStatus.COMPLETED)
+            .setParameter("path", pathId)
+            .getResultList());
     }
 
     public Optional<LearningPathMember> find(Long pathId, String userId) {
