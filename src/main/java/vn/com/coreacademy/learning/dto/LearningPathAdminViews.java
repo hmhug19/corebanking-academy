@@ -1,5 +1,6 @@
 package vn.com.coreacademy.learning.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -21,7 +22,28 @@ public final class LearningPathAdminViews {
     public record TeamPathSummary(
         Long pathId,
         String name,
-        @Schema(description = "draft, published hoặc archived.") String status) {
+        @Schema(description = "draft, published hoặc archived.") String status,
+        @Schema(description = "Số người đang theo lộ trình.") int activeLearners,
+        @Schema(description = "Trong số đang theo, số người có chặng quá hạn.") int overdueLearners) {
+    }
+
+    /** Tiến độ và quá hạn cùng quy tắc với bản đồ mà người học thấy. */
+    public record PathLearner(
+        String userId,
+        String fullName,
+        @Schema(description = "existing, active, completed, left hoặc withdrawn.") String state,
+        @Schema(description = "Chặng đang học; null khi đã xong mọi chặng hoặc không theo lộ trình.")
+        String currentStageName,
+        @Schema(description = "Số khóa bắt buộc đã xong.") int requiredDone,
+        int requiredTotal,
+        @Schema(description = "Hạn của chặng đang học; null khi không có hạn hoặc chưa mở.") Instant dueAt,
+        @Schema(description = "Đã học xong chặng đang mở, chặng tiếp theo sẽ mở trong ít phút.") boolean openingSoon,
+        @Schema(description = "Có chặng quá hạn mà chưa xong.") boolean overdue,
+        @Schema(description = "Lý do kết thúc, ví dụ lý do thu hồi; null khi không có.") String endReason) {
+    }
+
+    public record GivePathResult(
+        @Schema(description = "Số người vừa được giao; người đang theo hoặc đã xong không tính.") int given) {
     }
 
     public record ManagedPath(

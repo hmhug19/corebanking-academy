@@ -54,6 +54,7 @@ public final class LearningCodes {
         public static final String COMPLETED = "completed";
         public static final String LEFT = "left";
         public static final String WITHDRAWN = "withdrawn";
+        public static final String PATTERN = EXISTING + "|" + ACTIVE + "|" + COMPLETED + "|" + LEFT + "|" + WITHDRAWN;
 
         private PathMemberState() {
         }
@@ -567,6 +568,7 @@ public final class LearningCodes {
         public static final String PATH_ARCHIVED = "LEARNING_PATH_ARCHIVED";
         public static final String PATH_CREATED = "LEARNING_PATH_CREATED";
         public static final String PATH_MEMBER_STARTED = "LEARNING_PATH_MEMBER_STARTED";
+        public static final String PATH_MEMBER_STOPPED = "LEARNING_PATH_MEMBER_STOPPED";
         public static final String PATH_PUBLISHED = "LEARNING_PATH_PUBLISHED";
         public static final String PATH_SAVED = "LEARNING_PATH_SAVED";
         public static final String PROGRAM_COPIED = "LEARNING_PROGRAM_COPIED";

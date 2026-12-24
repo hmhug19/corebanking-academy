@@ -952,13 +952,16 @@ màn hình, không cấp quyền.
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/learning-paths/teams` | Các nhóm người gọi quản lý, kèm `path {pathId, name, status}`; `null` khi nhóm chưa có lộ trình |
+| GET `/learning-paths/teams` | Các nhóm người gọi quản lý, kèm `path {pathId, name, status, activeLearners, overdueLearners}`; `null` khi nhóm chưa có lộ trình |
 | POST `/learning-paths` | `{teamId, name, description}`: tạo lộ trình nháp, mã do backend sinh |
 | GET `/learning-paths/courses?teamId=&q=&page=&size=` | Khóa đang hoạt động, đã xuất bản của đơn vị chứa nhóm, kể cả khóa của nhóm khác: `{courseId, code, title, programName}` |
 | GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion`, các chặng và khóa theo thứ tự |
 | PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays, courses[{courseId, required}]}]}`: lưu cả cây |
 | POST `/learning-paths/{pathId}/publish` | `{expectedVersion}`: phát hành lộ trình nháp hoặc đã ngừng dùng |
 | POST `/learning-paths/{pathId}/archive` | `{expectedVersion}`: ngừng dùng lộ trình đang dùng |
+| GET `/learning-paths/{pathId}/learners?state=&overdue=&assignable=&q=&page=&size=` | Người học: trạng thái, chặng đang học, số khóa bắt buộc đã xong, hạn, quá hạn |
+| POST `/learning-paths/{pathId}/learners` | `{userIds}` (tối đa 100): giao lộ trình cho người đang ở trong nhóm, trả `{given}` |
+| POST `/learning-paths/{pathId}/learners/{userId}/withdraw` | `{reason}` (tối đa 500 ký tự): thu hồi lộ trình của một người đang theo |
 
 - Mỗi nhóm có tối đa một lộ trình nháp hoặc đang dùng: tạo thêm trả `LEARNING-DUPLICATE`.
 - Khi lưu, thứ tự chặng lấy từ mảng; chặng có `stageId` giữ nguyên ID, chặng cũ không gửi lại bị xóa. `stageId` của lộ trình
@@ -986,11 +989,21 @@ màn hình, không cấp quyền.
 - Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
   (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
   mọi chức năng khác vẫn chạy.
+- **Theo dõi**: tiến độ, chặng đang học và quá hạn tính bằng `PathProgress`, cùng quy tắc với bản đồ của học viên. Chỉ người
+  `active` hoặc `completed` có chặng và hạn. `activeLearners` là số người `active`, `overdueLearners` là số người trong đó có
+  chặng quá hạn. `openingSoon = true` khi người đó đã học xong chặng đang mở mà tác vụ nền chưa mở chặng kế tiếp. Người từng
+  theo được giao lại mà đã học xong trong lúc nghỉ thì đi tiếp ngay trong lần giao. Các bộ lọc cộng dồn; `assignable=true` chỉ giữ người giao thêm được.
+- **Giao thêm**: chỉ với lộ trình đang dùng, nếu không trả `CORE-STATE_CONFLICT`. Người đang theo hoặc đã xong không đổi gì. Có
+  người ngoài nhóm hoặc chưa đủ điều kiện học thì không giao cho ai và trả `LEARNING-INVALID_REFERENCE` với `field` là
+  `userIds[i]`. Người từng bị thu hồi hoặc rời nhóm đi tiếp các chặng đã mở, giữ nguyên lúc mở và hạn.
+- **Thu hồi**: chuyển sang `withdrawn` và thu hồi những khóa lộ trình đã giao mà người đó chưa học xong; tiến độ, điểm và lượt giao
+  khác giữ nguyên. Tác vụ nền không tự giao lại. Người không đang theo trả `CORE-STATE_CONFLICT`.
 - Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.
 - `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
 - Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
 - Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`; tác vụ nền ghi
-  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED` với người thực hiện `SYSTEM`. Nhóm có lộ trình không xóa được.
+  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED` với người thực hiện `SYSTEM`. Giao thêm ghi hai mã đó với mã cán bộ
+  của người giao; thu hồi ghi `LEARNING_PATH_MEMBER_STOPPED` và `LEARNING_ASSIGNMENT_REVOKED`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

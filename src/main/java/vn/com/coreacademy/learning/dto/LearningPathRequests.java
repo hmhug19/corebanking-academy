@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -48,5 +49,14 @@ public final class LearningPathRequests {
     }
 
     public record ChangePathStatus(@NotNull @Min(0) Long expectedVersion) {
+    }
+
+    public record GivePath(
+        @Schema(description = "Mã cán bộ của những người trong nhóm được giao.")
+        @NotEmpty @Size(max = LearningLimits.MAX_PATH_LEARNERS_PER_REQUEST) List<@NotBlank String> userIds) {
+    }
+
+    public record WithdrawPath(
+        @NotBlank @Size(max = LearningLimits.MAX_PATH_END_REASON_LENGTH) String reason) {
     }
 }

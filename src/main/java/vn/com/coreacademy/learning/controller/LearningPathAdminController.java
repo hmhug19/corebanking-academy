@@ -3,7 +3,9 @@ package vn.com.coreacademy.learning.controller;
 import java.util.List;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -22,13 +24,20 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.com.coreacademy.common.dto.BaseResponse;
 import vn.com.coreacademy.common.dto.PageResponse;
 import vn.com.coreacademy.common.web.StandardApiErrors;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.GivePathResult;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedPath;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.PathLearner;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.ChangePathStatus;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.CreatePath;
+import vn.com.coreacademy.learning.dto.LearningPathRequests.GivePath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.SavePath;
+import vn.com.coreacademy.learning.dto.LearningPathRequests.WithdrawPath;
 import vn.com.coreacademy.learning.service.LearningPathAdminService;
+import vn.com.coreacademy.learning.service.LearningPathLearnerService;
+import vn.com.coreacademy.learning.service.LearningPathLearnerService.LearnerFilter;
 
 @RestController
 @RequestMapping(value = "/api/v1/learning-paths", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -38,6 +47,7 @@ import vn.com.coreacademy.learning.service.LearningPathAdminService;
 @RequiredArgsConstructor
 public class LearningPathAdminController {
     private final LearningPathAdminService paths;
+    private final LearningPathLearnerService learners;
 
     @GetMapping("/teams")
     @ApiResponse(responseCode = "200",
@@ -138,5 +148,60 @@ public class LearningPathAdminController {
     public BaseResponse<ManagedPath> archive(@PathVariable @Positive Long pathId,
                                              @Valid @RequestBody ChangePathStatus request) {
         return BaseResponse.ok(paths.archive(pathId, request));
+    }
+
+    @GetMapping("/{pathId}/learners")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Người học của lộ trình và tiến độ từng người",
+        description = """
+            Người đang theo xếp trước, người có mặt từ trước xếp sau, rồi theo tên.
+            - Các bộ lọc cộng dồn. assignable=true chỉ giữ người có thể giao thêm: đang ở trong nhóm, đủ điều kiện
+              học và không đang theo hoặc đã xong lộ trình. q tìm trong tên và mã cán bộ.
+            """
+    )
+    public BaseResponse<PageResponse<PathLearner>> learners(
+        @PathVariable @Positive Long pathId,
+        @RequestParam(required = false) @Pattern(regexp = PathMemberState.PATTERN) String state,
+        @RequestParam(defaultValue = "false") boolean overdue,
+        @RequestParam(defaultValue = "false") boolean assignable,
+        @RequestParam(required = false) @Size(max = 100) String q,
+        @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return BaseResponse.ok(learners.learners(pathId, new LearnerFilter(state, overdue, assignable, q), page, size));
+    }
+
+    @PostMapping("/{pathId}/learners")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Giao lộ trình cho những người đang ở trong nhóm",
+        description = """
+            Mở chặng 1; người từng bị thu hồi hoặc từng rời nhóm đi tiếp các chặng đã mở với hạn cũ.
+            - Người đang theo hoặc đã xong không đổi gì, nên gọi lại là an toàn.
+            - Có người ngoài nhóm hoặc chưa đủ điều kiện học thì không giao cho ai và trả LEARNING-INVALID_REFERENCE,
+              field là userIds[i].
+            """
+    )
+    public BaseResponse<GivePathResult> give(@PathVariable @Positive Long pathId,
+                                             @Valid @RequestBody GivePath request) {
+        return BaseResponse.ok(learners.give(pathId, request));
+    }
+
+    @PostMapping("/{pathId}/learners/{userId}/withdraw")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Thu hồi lộ trình của một người đang theo",
+        description = """
+            Chỉ thu hồi khóa do lộ trình giao mà người đó chưa học xong; tiến độ và lượt giao khác giữ nguyên.
+            - Người bị thu hồi không được tự động giao lại, nhưng giao lại bằng tay được.
+            - Người không đang theo trả CORE-STATE_CONFLICT.
+            """
+    )
+    public BaseResponse<Void> withdraw(@PathVariable @Positive Long pathId, @PathVariable String userId,
+                                       @Valid @RequestBody WithdrawPath request) {
+        learners.withdraw(pathId, userId, request);
+        return BaseResponse.ok();
     }
 }

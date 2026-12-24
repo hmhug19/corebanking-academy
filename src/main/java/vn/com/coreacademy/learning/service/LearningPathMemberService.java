@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,6 +18,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.com.coreacademy.audit.service.IdentityAuditService;
+import vn.com.coreacademy.common.dto.FieldViolation;
+import vn.com.coreacademy.common.exception.BusinessException;
+import vn.com.coreacademy.common.exception.ResponseCode;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
 import vn.com.coreacademy.identity.service.LearningIdentityService.TeamInfo;
@@ -29,6 +33,7 @@ import vn.com.coreacademy.learning.entity.LearningPath;
 import vn.com.coreacademy.learning.entity.LearningPathMember;
 import vn.com.coreacademy.learning.entity.LearningPathStage;
 import vn.com.coreacademy.learning.entity.LearningPathStageProgress;
+import vn.com.coreacademy.learning.exception.LearningResponseCode;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.PathCourseRow;
 import vn.com.coreacademy.learning.repository.LearningPathMemberRepository;
@@ -36,6 +41,8 @@ import vn.com.coreacademy.learning.repository.LearningPathMemberRepository.PathU
 import vn.com.coreacademy.learning.repository.LearningRepository;
 import vn.com.coreacademy.learning.service.PathAssignmentService.OwnedPath;
 import vn.com.coreacademy.learning.service.PathAssignmentService.Terms;
+
+import static vn.com.coreacademy.learning.repository.LearningPathRepository.OWN_STATES;
 
 /**
  * Ai thuộc lộ trình của nhóm, ở trạng thái nào và chặng nào đã mở cho họ. Tác vụ nền gọi {@link #reconcileAll}; mỗi
@@ -160,16 +167,95 @@ public class LearningPathMemberService {
                 && Objects.equals(person.orgId(), path.getOwnerOrgId()));
     }
 
-    /** Bắt đầu lộ trình cho một người chưa từng có dòng thành viên và mở chặng đầu tiên. Trả số chặng vừa mở. */
+    /**
+     * Người quản lý giao lộ trình cho những người đang ở trong nhóm. Người đang theo hoặc đã xong không đổi gì. Có một
+     * người không đủ điều kiện thì không giao cho ai. Trả số người vừa được giao.
+     */
+    @Transactional
+    public int give(LearningPath path, List<String> userIds, Instant now, String actor) {
+        lock.acquire();
+        Map<String, LearningPathMember> chosen = new LinkedHashMap<>();
+        List<FieldViolation> problems = new ArrayList<>();
+        for (int i = 0; i < userIds.size(); i++) {
+            String userId = userIds.get(i);
+            LearningPathMember member = members.find(path.getId(), userId).orElse(null);
+            if (member != null && OWN_STATES.contains(member.getState())) {
+                continue;
+            }
+            if (isLearnerOf(path, userId)) {
+                chosen.put(userId, member);
+            } else {
+                problems.add(new FieldViolation("userIds[" + i + "]", "INVALID_REFERENCE",
+                    "Người này không ở trong nhóm hoặc chưa đủ điều kiện học."));
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BusinessException(LearningResponseCode.INVALID_REFERENCE, problems);
+        }
+
+        chosen.forEach((userId, member) -> {
+            if (member == null) {
+                start(path, userId, now, actor);
+            } else {
+                activate(path, member, now, actor);
+            }
+        });
+        repository.flush();
+        return chosen.size();
+    }
+
+    /** Thu hồi lộ trình của một người đang theo; tác vụ nền không tự giao lại cho người bị thu hồi. */
+    @Transactional
+    public void withdraw(LearningPath path, String userId, String reason, Instant now, String actor) {
+        lock.acquire();
+        LearningPathMember member = members.find(path.getId(), userId)
+            .orElseThrow(() -> new BusinessException(LearningResponseCode.NOT_FOUND));
+        if (!PathMemberState.ACTIVE.equals(member.getState())) {
+            throw BusinessException.field(ResponseCode.CONFLICT, "state", "INVALID_STATE",
+                "Chỉ thu hồi được lộ trình của người đang theo.");
+        }
+        stop(path, member, PathMemberState.WITHDRAWN, reason, now, actor);
+        repository.flush();
+    }
+
+    /**
+     * Dừng lộ trình của một người với trạng thái kết thúc endState (withdrawn hoặc left): thu hồi những khóa lộ trình
+     * đã giao mà chưa học xong. Các chặng đã mở giữ nguyên để {@link #activate} đi tiếp với đúng hạn cũ.
+     */
+    private void stop(LearningPath path, LearningPathMember member, String endState, String reason, Instant now,
+                      String actor) {
+        member.setState(endState);
+        member.setEndedAt(now);
+        member.setEndReason(reason);
+        repository.save(member, actor);
+        assignments.takeBackAll(owned(path), member.getUserId(), reason, actor);
+        audit.record(actor, AuditAction.PATH_MEMBER_STOPPED, AUDIT_ENTITY, member.getId().toString(),
+            path.getOwnerOrgId(), Map.of("pathId", path.getId(), "userId", member.getUserId(), "state", endState,
+                "reason", reason));
+    }
+
+    /** Bắt đầu lộ trình cho một người chưa từng có dòng thành viên. Trả số chặng vừa mở. */
     private int start(LearningPath path, String userId, Instant now, String actor) {
         LearningPathMember member = new LearningPathMember();
         member.setPathId(path.getId());
         member.setUserId(userId);
+        return activate(path, member, now, actor);
+    }
+
+    /**
+     * Đưa một người vào trạng thái đang theo rồi để {@link #advance} mở chặng và giao khóa. Người từng theo đi tiếp các
+     * chặng đã lưu, giữ nguyên lúc mở và hạn. Trả số chặng vừa mở.
+     */
+    private int activate(LearningPath path, LearningPathMember member, Instant now, String actor) {
         member.setState(PathMemberState.ACTIVE);
-        member.setStartedAt(now);
+        if (member.getStartedAt() == null) {
+            member.setStartedAt(now);
+        }
+        member.setEndedAt(null);
+        member.setEndReason(null);
         repository.save(member, actor);
         audit.record(actor, AuditAction.PATH_MEMBER_STARTED, AUDIT_ENTITY, member.getId().toString(),
-            path.getOwnerOrgId(), Map.of("pathId", path.getId(), "userId", userId));
+            path.getOwnerOrgId(), Map.of("pathId", path.getId(), "userId", member.getUserId()));
 
         return advance(path, member, now, actor);
     }
@@ -211,11 +297,10 @@ public class LearningPathMemberService {
             }
         }
 
-        OwnedPath owned = new OwnedPath(path.getId(), path.getOwnerOrgId(), path.getOwnerTeamId());
         for (LearningPathStageProgress stage : progress.values()) {
             courses.getOrDefault(stage.getStageId(), List.of()).stream()
                 .filter(course -> course.issue() == null && !completed.contains(course.courseId()))
-                .forEach(course -> assignments.assign(owned, course.courseId(), member.getUserId(),
+                .forEach(course -> assignments.assign(owned(path), course.courseId(), member.getUserId(),
                     terms(course, stage), now, actor));
         }
 
@@ -245,6 +330,10 @@ public class LearningPathMemberService {
     private static Terms terms(PathCourseRow course, LearningPathStageProgress stage) {
         return course.required() && stage.getCompletedAt() == null
             ? new Terms(Requirement.MANDATORY, stage.getDueAt()) : new Terms(Requirement.OPTIONAL, null);
+    }
+
+    private static OwnedPath owned(LearningPath path) {
+        return new OwnedPath(path.getId(), path.getOwnerOrgId(), path.getOwnerTeamId());
     }
 
     /** Cuối ngày thứ dueDays sau ngày mở, theo ngày lịch Việt Nam; null khi chặng không đặt số ngày. */

@@ -21,6 +21,9 @@ public final class LearningLimits {
     public static final int MAX_PATH_STAGE_COURSES = 50;
     public static final int MAX_PATH_STAGE_DAYS = 365;
     public static final int MAX_PATH_DESCRIPTION_LENGTH = 2_000;
+    /** Số người giao thêm trong một lần; cả lần giao giữ khóa ghi học tập trong một transaction. */
+    public static final int MAX_PATH_LEARNERS_PER_REQUEST = 100;
+    public static final int MAX_PATH_END_REASON_LENGTH = 500;
     public static final int MAX_NOTES_PER_LESSON = 500;
     public static final int MAX_BOOKMARKS_PER_LESSON = 500;
     public static final int MAX_VIDEO_CHAPTERS = 50;

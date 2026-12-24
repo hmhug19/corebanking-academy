@@ -1,5 +1,6 @@
 package vn.com.coreacademy.learning.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +27,7 @@ import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
 import vn.com.coreacademy.identity.service.LearningIdentityService.TeamInfo;
 import vn.com.coreacademy.learning.constants.LearningCodes.AuditAction;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathCourseIssue;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedCourse;
@@ -47,6 +49,7 @@ import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.PathCo
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.TeamPathRow;
 import vn.com.coreacademy.learning.repository.LearningRepository;
 import vn.com.coreacademy.learning.service.LearningAccessPolicy.SearchScope;
+import vn.com.coreacademy.learning.service.PathStandingReader.MemberStanding;
 
 /**
  * Soạn lộ trình học của nhóm. Quyền là quyền quản lý học tập trên đơn vị và nhóm sở hữu lộ trình; phạm vi OWN không
@@ -65,6 +68,7 @@ public class LearningPathAdminService {
     private final LearningWriteLock lock;
     private final IdentityAuditService audit;
     private final LearningPathMemberService members;
+    private final PathStandingReader standings;
 
     public List<TeamPath> teams() {
         Actor actor = access.actor();
@@ -80,10 +84,13 @@ public class LearningPathAdminService {
         }
         Map<Long, TeamPathRow> current = paths.currentPaths(teams.stream().map(TeamInfo::id).toList()).stream()
             .collect(Collectors.toMap(TeamPathRow::teamId, Function.identity()));
+        Map<Long, List<MemberStanding>> learners = standings.members(
+            current.values().stream().map(TeamPathRow::pathId).toList(), Set.of(PathMemberState.ACTIVE), Instant.now())
+            .stream().collect(Collectors.groupingBy(standing -> standing.member().getPathId()));
         Map<Long, String> orgNames = identity.orgNames(teams.stream().map(TeamInfo::orgId).collect(Collectors.toSet()));
 
         return teams.stream().map(team -> new TeamPath(team.id(), team.name(), team.orgId(),
-            orgNames.get(team.orgId()), summary(current.get(team.id())))).toList();
+            orgNames.get(team.orgId()), summary(current.get(team.id()), learners))).toList();
     }
 
     public ManagedPath get(Long pathId) {
@@ -348,7 +355,8 @@ public class LearningPathAdminService {
         return BusinessException.field(ResponseCode.CONFLICT, "status", "INVALID_STATE", message);
     }
 
-    private LearningPath managed(Actor actor, Long pathId) {
+    /** Lộ trình của nhóm mà người gọi quản lý; mọi thao tác trên một lộ trình đều đi qua đây. */
+    LearningPath managed(Actor actor, Long pathId) {
         LearningPath path = repository.require(LearningPath.class, pathId);
         if (path.getOwnerTeamId() == null) {
             throw new BusinessException(LearningResponseCode.NOT_FOUND);
@@ -374,8 +382,13 @@ public class LearningPathAdminService {
                     .toList())).toList());
     }
 
-    private static TeamPathSummary summary(TeamPathRow row) {
-        return row == null ? null : new TeamPathSummary(row.pathId(), row.name(), row.status());
+    private static TeamPathSummary summary(TeamPathRow row, Map<Long, List<MemberStanding>> learners) {
+        if (row == null) {
+            return null;
+        }
+        List<MemberStanding> active = learners.getOrDefault(row.pathId(), List.of());
+        return new TeamPathSummary(row.pathId(), row.name(), row.status(), active.size(),
+            (int) active.stream().filter(MemberStanding::overdue).count());
     }
 
     private static String optionalText(String value) {
