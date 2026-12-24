@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -15,24 +16,34 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.audit.service.IdentityAuditService;
+import vn.com.coreacademy.common.dto.FieldViolation;
+import vn.com.coreacademy.common.dto.PageResponse;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.common.exception.ResponseCode;
+import vn.com.coreacademy.common.web.PageQuery;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
 import vn.com.coreacademy.identity.service.LearningIdentityService.TeamInfo;
 import vn.com.coreacademy.learning.constants.LearningCodes.AuditAction;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathCourseIssue;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedCourse;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedPath;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedStage;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPath;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPathSummary;
+import vn.com.coreacademy.learning.dto.LearningPathRequests.ChangePathStatus;
+import vn.com.coreacademy.learning.dto.LearningPathRequests.CourseInput;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.CreatePath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.SavePath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.StageInput;
 import vn.com.coreacademy.learning.entity.LearningPath;
+import vn.com.coreacademy.learning.entity.LearningPathCourse;
 import vn.com.coreacademy.learning.entity.LearningPathStage;
 import vn.com.coreacademy.learning.exception.LearningResponseCode;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository;
+import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.PathCourseRow;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.TeamPathRow;
 import vn.com.coreacademy.learning.repository.LearningRepository;
 import vn.com.coreacademy.learning.service.LearningAccessPolicy.SearchScope;
@@ -53,6 +64,7 @@ public class LearningPathAdminService {
     private final LearningIdentityService identity;
     private final LearningWriteLock lock;
     private final IdentityAuditService audit;
+    private final LearningPathMemberService members;
 
     public List<TeamPath> teams() {
         Actor actor = access.actor();
@@ -79,16 +91,22 @@ public class LearningPathAdminService {
         return view(path, paths.stages(pathId));
     }
 
+    /** Quyền xét trên nhóm; kết quả gồm khóa của cả đơn vị vì lộ trình dùng được khóa của nhóm khác (ADR 0006). */
+    public PageResponse<CourseOption> courses(Long teamId, String q, int page, int size) {
+        Actor actor = access.actor();
+        TeamInfo team = identity.activeTeam(teamId);
+        access.requireManage(actor, team.orgId(), team.id(), null);
+        return PageResponse.from(paths.usableCourses(team.orgId(), q,
+            PageQuery.of(page, size, "title", Set.of("title"))));
+    }
+
     @Transactional
     public ManagedPath create(CreatePath request) {
         Actor actor = access.actor();
         lock.acquire();
         TeamInfo team = identity.activeTeam(request.teamId());
         access.requireManage(actor, team.orgId(), team.id(), null);
-        if (paths.hasLivePath(team.id())) {
-            throw BusinessException.field(LearningResponseCode.DUPLICATE, "teamId", "ALREADY_EXISTS",
-                "Nhóm này đã có lộ trình đang soạn hoặc đang dùng.");
-        }
+        requireNoLivePath(team.id());
 
         LearningPath path = new LearningPath();
         path.setOwnerOrgId(team.orgId());
@@ -113,20 +131,162 @@ public class LearningPathAdminService {
         LearningPath path = managed(actor, pathId);
         LearningContentService.version(path, request.expectedVersion());
         if (!PathStatus.DRAFT.equals(path.getStatus())) {
-            throw BusinessException.field(ResponseCode.CONFLICT, "status", "INVALID_STATE",
-                "Chỉ sửa được lộ trình đang ở trạng thái nháp.");
+            throw invalidState("Chỉ sửa được lộ trình đang ở trạng thái nháp.");
         }
+        Map<Long, LearningPathCourse> existing = paths.courses(pathId).stream()
+            .collect(Collectors.toMap(LearningPathCourse::getCourseId, Function.identity()));
+        requireValidCourses(path, request.stages(), existing.keySet());
 
         path.setName(request.name().strip());
         path.setDescription(optionalText(request.description()));
         repository.save(path, actor.person().id());
         List<LearningPathStage> stages = replaceStages(path, request.stages(), actor.person().id());
+        int courses = replaceCourses(stages, request.stages(), existing, actor.person().id());
 
-        record(actor, AuditAction.PATH_SAVED, path, Map.of("stages", stages.size()));
+        record(actor, AuditAction.PATH_SAVED, path, Map.of("stages", stages.size(), "courses", courses));
         repository.flush();
         // Chỉ đổi chặng thì bản ghi lộ trình không đổi; ép tăng version để expectedVersion bảo vệ cả cây.
         repository.incrementVersion(path);
         return view(path, stages);
+    }
+
+    /**
+     * Phát hành lộ trình nháp hoặc đã ngừng dùng. Người đang ở trong nhóm được ghi là đã có mặt cùng transaction, nên
+     * chỉ người vào nhóm sau đó mới là người mới. Trả mọi điều kiện còn thiếu trong một lần.
+     */
+    @Transactional
+    public ManagedPath publish(Long pathId, ChangePathStatus request) {
+        Actor actor = access.actor();
+        lock.acquire();
+        LearningPath path = managed(actor, pathId);
+        LearningContentService.version(path, request.expectedVersion());
+        if (PathStatus.PUBLISHED.equals(path.getStatus())) {
+            throw invalidState("Lộ trình đang được dùng.");
+        }
+        if (PathStatus.ARCHIVED.equals(path.getStatus())) {
+            requireNoLivePath(path.getOwnerTeamId());
+        }
+        List<LearningPathStage> stages = paths.stages(pathId);
+        List<FieldViolation> problems = publishingProblems(stages, coursesByStage(path));
+        if (!problems.isEmpty()) {
+            throw new BusinessException(LearningResponseCode.PATH_NOT_PUBLISHABLE, problems);
+        }
+
+        path.setStatus(PathStatus.PUBLISHED);
+        repository.save(path, actor.person().id());
+        int existing = members.recordExisting(path, actor.person().id());
+        record(actor, AuditAction.PATH_PUBLISHED, path, Map.of("existingMembers", existing));
+        repository.flush();
+        return view(path, stages);
+    }
+
+    @Transactional
+    public ManagedPath archive(Long pathId, ChangePathStatus request) {
+        Actor actor = access.actor();
+        lock.acquire();
+        LearningPath path = managed(actor, pathId);
+        LearningContentService.version(path, request.expectedVersion());
+        if (!PathStatus.PUBLISHED.equals(path.getStatus())) {
+            throw invalidState("Chỉ ngừng được lộ trình đang dùng.");
+        }
+
+        path.setStatus(PathStatus.ARCHIVED);
+        repository.save(path, actor.person().id());
+        record(actor, AuditAction.PATH_ARCHIVED, path, Map.of());
+        repository.flush();
+        return view(path, paths.stages(pathId));
+    }
+
+    private static List<FieldViolation> publishingProblems(List<LearningPathStage> stages,
+                                                           Map<Long, List<PathCourseRow>> courses) {
+        if (stages.isEmpty()) {
+            return List.of(new FieldViolation("stages", "REQUIRED", "Lộ trình cần ít nhất một chặng."));
+        }
+        List<FieldViolation> problems = new ArrayList<>();
+        for (int i = 0; i < stages.size(); i++) {
+            String field = "stages[" + i + "].courses";
+            List<PathCourseRow> rows = courses.getOrDefault(stages.get(i).getId(), List.of());
+            if (rows.stream().noneMatch(PathCourseRow::required)) {
+                problems.add(new FieldViolation(field, "REQUIRED", "Chặng cần ít nhất một khóa bắt buộc."));
+            }
+            for (int j = 0; j < rows.size(); j++) {
+                if (rows.get(j).issue() != null) {
+                    problems.add(new FieldViolation(field + "[" + j + "]", rows.get(j).issue().toUpperCase(Locale.ROOT),
+                        issueMessage(rows.get(j).issue())));
+                }
+            }
+        }
+        return problems;
+    }
+
+    private static String issueMessage(String issue) {
+        return switch (issue) {
+            case PathCourseIssue.OTHER_ORG -> "Khóa không thuộc đơn vị của lộ trình.";
+            case PathCourseIssue.PAUSED -> "Khóa đang tạm dừng.";
+            case PathCourseIssue.ARCHIVED -> "Khóa đã lưu trữ.";
+            case PathCourseIssue.UNPUBLISHED -> "Khóa chưa xuất bản.";
+            default -> "Lĩnh vực, chương trình hoặc phân hệ của khóa chưa mở.";
+        };
+    }
+
+    /**
+     * Khóa mới thêm phải giao được. Nhờ vậy người quản lý một nhóm cũng không dò được tên khóa chưa xuất bản hoặc của
+     * đơn vị khác bằng cách lưu mã khóa. Khóa đã nằm trong lộ trình rồi mới tạm dừng thì vẫn lưu được.
+     */
+    private void requireValidCourses(LearningPath path, List<StageInput> stages, Set<Long> existing) {
+        Set<Long> added = stages.stream().flatMap(stage -> stage.courses().stream()).map(CourseInput::courseId)
+            .filter(id -> !existing.contains(id)).collect(Collectors.toSet());
+        Set<Long> usable = Set.copyOf(paths.usableCourseIds(path.getOwnerOrgId(), added));
+
+        Set<Long> seen = new HashSet<>();
+        List<FieldViolation> problems = new ArrayList<>();
+        for (int i = 0; i < stages.size(); i++) {
+            List<CourseInput> courses = stages.get(i).courses();
+            for (int j = 0; j < courses.size(); j++) {
+                Long id = courses.get(j).courseId();
+                String field = "stages[" + i + "].courses[" + j + "]";
+                if (!seen.add(id)) {
+                    problems.add(new FieldViolation(field, "DUPLICATE", "Khóa đã có trong lộ trình."));
+                } else if (added.contains(id) && !usable.contains(id)) {
+                    problems.add(new FieldViolation(field, "INVALID_REFERENCE",
+                        "Khóa không còn mở hoặc không thuộc đơn vị của lộ trình."));
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new BusinessException(LearningResponseCode.INVALID_REFERENCE, problems);
+        }
+    }
+
+    /** Khóa còn lại giữ nguyên bản ghi kể cả khi sang chặng khác. Trả số khóa của lộ trình. */
+    private int replaceCourses(List<LearningPathStage> stages, List<StageInput> inputs,
+                               Map<Long, LearningPathCourse> existing, String actorId) {
+        Set<Long> kept = inputs.stream().flatMap(stage -> stage.courses().stream()).map(CourseInput::courseId)
+            .collect(Collectors.toSet());
+        existing.values().stream().filter(course -> !kept.contains(course.getCourseId())).forEach(repository::remove);
+        // (stage_id, sort_no) là duy nhất ở từng câu lệnh: mọi khóa rời vị trí cũ trước, như freePositions với chặng.
+        int parked = 0;
+        for (LearningPathCourse course : existing.values()) {
+            if (kept.contains(course.getCourseId())) {
+                course.setSortNo(--parked);
+            }
+        }
+        repository.flush();
+
+        for (int i = 0; i < inputs.size(); i++) {
+            List<CourseInput> courses = inputs.get(i).courses();
+            for (int j = 0; j < courses.size(); j++) {
+                CourseInput input = courses.get(j);
+                LearningPathCourse course = existing.getOrDefault(input.courseId(), new LearningPathCourse());
+                course.setPathId(stages.get(i).getPathId());
+                course.setStageId(stages.get(i).getId());
+                course.setCourseId(input.courseId());
+                course.setRequired(input.required());
+                course.setSortNo(j + 1);
+                repository.save(course, actorId);
+            }
+        }
+        return kept.size();
     }
 
     private List<LearningPathStage> replaceStages(LearningPath path, List<StageInput> inputs, String actorId) {
@@ -177,6 +337,17 @@ public class LearningPathAdminService {
         repository.flush();
     }
 
+    private void requireNoLivePath(Long teamId) {
+        if (paths.hasLivePath(teamId)) {
+            throw BusinessException.field(LearningResponseCode.DUPLICATE, "teamId", "ALREADY_EXISTS",
+                "Nhóm này đã có lộ trình đang soạn hoặc đang dùng.");
+        }
+    }
+
+    private static BusinessException invalidState(String message) {
+        return BusinessException.field(ResponseCode.CONFLICT, "status", "INVALID_STATE", message);
+    }
+
     private LearningPath managed(Actor actor, Long pathId) {
         LearningPath path = repository.require(LearningPath.class, pathId);
         if (path.getOwnerTeamId() == null) {
@@ -186,13 +357,21 @@ public class LearningPathAdminService {
         return path;
     }
 
+    private Map<Long, List<PathCourseRow>> coursesByStage(LearningPath path) {
+        return paths.courseRows(path.getId(), path.getOwnerOrgId()).stream()
+            .collect(Collectors.groupingBy(PathCourseRow::stageId));
+    }
+
     private ManagedPath view(LearningPath path, List<LearningPathStage> stages) {
+        Map<Long, List<PathCourseRow>> courses = coursesByStage(path);
         return new ManagedPath(path.getId(), path.getOwnerTeamId(),
             identity.teamNames(Set.of(path.getOwnerTeamId())).get(path.getOwnerTeamId()),
             identity.orgNames(Set.of(path.getOwnerOrgId())).get(path.getOwnerOrgId()),
             path.getName(), path.getDescription(), path.getStatus(), path.getRowVersion(),
             stages.stream().map(stage -> new ManagedStage(stage.getId(), stage.getName(), stage.getDescription(),
-                stage.getDueDays())).toList());
+                stage.getDueDays(), courses.getOrDefault(stage.getId(), List.of()).stream()
+                    .map(row -> new ManagedCourse(row.courseId(), row.code(), row.title(), row.required(), row.issue()))
+                    .toList())).toList());
     }
 
     private static TeamPathSummary summary(TeamPathRow row) {

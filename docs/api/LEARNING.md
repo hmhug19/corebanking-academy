@@ -930,7 +930,8 @@ Quy tắc, đều do backend tính:
   và tự đăng ký trong `LearningAssignmentService`: đổi một bên thì đổi cả `LearningPathRepository`.
 - `nextCourseId` lấy trong chặng `open`: khóa bắt buộc trước, đang học trước, rồi theo thứ tự; `null` khi chưa khóa nào
   mở được.
-- Lộ trình nháp, lưu trữ, của đơn vị khác hoặc không tồn tại đều trả `LEARNING-NOT_FOUND`.
+- Lộ trình của nhóm khi phát hành hiện cho mọi học viên của đơn vị để tham khảo.
+- Lộ trình nháp, của đơn vị khác, không tồn tại, hoặc đã ngừng dùng mà người gọi không theo đều trả `LEARNING-NOT_FOUND`.
 
 Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Lộ trình của cả đơn vị không có màn quản
 trị: nạp, phát hành và gỡ bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
@@ -945,15 +946,29 @@ màn hình, không cấp quyền.
 |---|---|
 | GET `/learning-paths/teams` | Các nhóm người gọi quản lý, kèm `path {pathId, name, status}`; `null` khi nhóm chưa có lộ trình |
 | POST `/learning-paths` | `{teamId, name, description}`: tạo lộ trình nháp, mã do backend sinh |
-| GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion` và các chặng theo thứ tự |
-| PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays}]}`: lưu cả cây |
+| GET `/learning-paths/courses?teamId=&q=&page=&size=` | Khóa đang hoạt động, đã xuất bản của đơn vị chứa nhóm, kể cả khóa của nhóm khác: `{courseId, code, title, programName}` |
+| GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion`, các chặng và khóa theo thứ tự |
+| PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays, courses[{courseId, required}]}]}`: lưu cả cây |
+| POST `/learning-paths/{pathId}/publish` | `{expectedVersion}`: phát hành lộ trình nháp hoặc đã ngừng dùng |
+| POST `/learning-paths/{pathId}/archive` | `{expectedVersion}`: ngừng dùng lộ trình đang dùng |
 
 - Mỗi nhóm có tối đa một lộ trình nháp hoặc đang dùng: tạo thêm trả `LEARNING-DUPLICATE`.
 - Khi lưu, thứ tự chặng lấy từ mảng; chặng có `stageId` giữ nguyên ID, chặng cũ không gửi lại bị xóa. `stageId` của lộ trình
   khác hoặc lặp lại trả `LEARNING-INVALID_REFERENCE`.
+- `dueDays` null là chặng không có hạn. Mỗi khóa chỉ một lần trong lộ trình. Khóa mới thêm phải dùng được; khóa đã có
+  trong lộ trình rồi mới tạm dừng vẫn lưu được. Lỗi khóa trả `LEARNING-INVALID_REFERENCE`, đủ mọi khóa sai trong
+  `errors` với `field` là `stages[i].courses[j]`.
+- `courses[].issue` là lý do khóa không giao được: `paused`, `archived`, `unpublished`, `catalog_unavailable` hoặc
+  `other_org`; `null` khi dùng được.
+- Phát hành cần ít nhất một chặng, mỗi chặng ít nhất một khóa bắt buộc và mọi khóa dùng được. Còn thiếu thì trả
+  `LEARNING-PATH_NOT_PUBLISHABLE` với mọi lỗi trong `errors`; `field` là `stages`, `stages[i].courses` hoặc
+  `stages[i].courses[j]`.
+- Mỗi lần phát hành ghi mọi tài khoản đang ở trong nhóm mà chưa có dòng vào `learning_path_members` với trạng thái
+  `existing`, bất kể vai trò và trạng thái tài khoản. Phát hành chưa giao khóa cho ai.
+- Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.
 - `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
 - Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
-- Tạo và lưu ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`. Nhóm có lộ trình không xóa được.
+- Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

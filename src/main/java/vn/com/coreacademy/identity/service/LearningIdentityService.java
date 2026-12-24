@@ -135,6 +135,11 @@ public class LearningIdentityService {
             .map(team -> new TeamInfo(team.getId(), team.getOrgId(), team.getName())).toList();
     }
 
+    /** Mã của mọi tài khoản trong nhóm, kể cả tài khoản khóa, ngừng hoặc không phải học viên. */
+    public List<String> teamMemberIds(Long teamId) {
+        return users.findIdsByTeamId(teamId);
+    }
+
     /** Lọc đủ điều kiện học tại query và trả tối đa 501 để bên gọi phát hiện vượt ngưỡng 500. */
     public List<Person> learners(String kind, Collection<String> userIds, Collection<Long> orgIds, Long teamId) {
         if ("user".equals(kind) && userIds.isEmpty()) {

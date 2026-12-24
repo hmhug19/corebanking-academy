@@ -36,7 +36,17 @@ public final class LearningPathRequests {
         @Schema(description = "ID của chặng đã lưu; null với chặng mới.") @Positive Long stageId,
         @NotBlank @Size(max = 255) String name,
         @Size(max = LearningLimits.MAX_PATH_DESCRIPTION_LENGTH) String description,
-        @Schema(description = "Số ngày dự kiến; null khi không đặt.")
-        @Min(1) @Max(LearningLimits.MAX_PATH_STAGE_DAYS) Integer dueDays) {
+        @Schema(description = "Số ngày của chặng; null là chặng không có hạn.")
+        @Min(1) @Max(LearningLimits.MAX_PATH_STAGE_DAYS) Integer dueDays,
+        @Schema(description = "Toàn bộ khóa của chặng theo thứ tự; mỗi khóa chỉ một lần trong cả lộ trình.")
+        @NotNull @Size(max = LearningLimits.MAX_PATH_STAGE_COURSES) List<@Valid @NotNull CourseInput> courses) {
+    }
+
+    public record CourseInput(
+        @NotNull @Positive Long courseId,
+        @Schema(description = "true: phải xong khóa này thì chặng mới xong.") @NotNull Boolean required) {
+    }
+
+    public record ChangePathStatus(@NotNull @Min(0) Long expectedVersion) {
     }
 }

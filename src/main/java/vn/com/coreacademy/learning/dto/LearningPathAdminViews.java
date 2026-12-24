@@ -40,6 +40,24 @@ public final class LearningPathAdminViews {
         Long stageId,
         String name,
         String description,
-        @Schema(description = "Số ngày dự kiến; null khi không đặt.") Integer dueDays) {
+        @Schema(description = "Số ngày của chặng; null là chặng không có hạn.") Integer dueDays,
+        List<ManagedCourse> courses) {
+    }
+
+    public record ManagedCourse(
+        Long courseId,
+        String code,
+        String title,
+        @Schema(description = "true: phải xong khóa này thì chặng mới xong.") boolean required,
+        @Schema(description = """
+            Lý do không giao được: other_org, paused, archived, unpublished, catalog_unavailable; null khi dùng được.
+            """) String issue) {
+    }
+
+    public record CourseOption(
+        Long courseId,
+        String code,
+        String title,
+        String programName) {
     }
 }

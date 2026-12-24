@@ -17,11 +17,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.com.coreacademy.common.dto.BaseResponse;
+import vn.com.coreacademy.common.dto.PageResponse;
 import vn.com.coreacademy.common.web.StandardApiErrors;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedPath;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPath;
+import vn.com.coreacademy.learning.dto.LearningPathRequests.ChangePathStatus;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.CreatePath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.SavePath;
 import vn.com.coreacademy.learning.service.LearningPathAdminService;
@@ -46,6 +50,22 @@ public class LearningPathAdminController {
     )
     public BaseResponse<List<TeamPath>> teams() {
         return BaseResponse.ok(paths.teams());
+    }
+
+    @GetMapping("/courses")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Tìm khóa để đưa vào lộ trình của một nhóm",
+        description = """
+            Mọi khóa đang hoạt động, đã xuất bản của đơn vị chứa nhóm, kể cả khóa của nhóm khác.
+            - Chỉ người quản lý nhóm teamId gọi được. q tìm trong mã và tên khóa; xếp theo tên.
+            """
+    )
+    public BaseResponse<PageResponse<CourseOption>> courses(
+        @RequestParam @Positive Long teamId, @RequestParam(required = false) String q,
+        @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return BaseResponse.ok(paths.courses(teamId, q, page, size));
     }
 
     @GetMapping("/{pathId}")
@@ -80,11 +100,43 @@ public class LearningPathAdminController {
     @Operation(
         summary = "Lưu toàn bộ lộ trình nháp",
         description = """
-            Thứ tự chặng lấy từ mảng; chặng có stageId giữ nguyên ID, chặng cũ không gửi lại bị xóa.
-            expectedVersion đã cũ trả LEARNING-CONFLICT và không đổi gì.
+            Thứ tự chặng và khóa lấy từ mảng; chặng có stageId giữ nguyên ID, chặng hoặc khóa không gửi lại bị xóa.
+            - Khóa mới thêm phải đang dùng được; khóa đã có trong lộ trình lưu được cả khi đang tạm dừng.
+            - expectedVersion đã cũ trả LEARNING-CONFLICT và không đổi gì.
             """
     )
     public BaseResponse<ManagedPath> save(@PathVariable @Positive Long pathId, @Valid @RequestBody SavePath request) {
         return BaseResponse.ok(paths.save(pathId, request));
+    }
+
+    @PostMapping("/{pathId}/publish")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Phát hành lộ trình nháp hoặc đã ngừng dùng",
+        description = """
+            Người đang ở trong nhóm được ghi là đã có mặt và không có nghĩa vụ; chưa giao khóa cho ai.
+            - Chưa đủ điều kiện trả LEARNING-PATH_NOT_PUBLISHABLE kèm mọi lỗi trong errors, field là stages,
+              stages[i].courses hoặc stages[i].courses[j].
+            - Nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả LEARNING-DUPLICATE.
+            """
+    )
+    public BaseResponse<ManagedPath> publish(@PathVariable @Positive Long pathId,
+                                             @Valid @RequestBody ChangePathStatus request) {
+        return BaseResponse.ok(paths.publish(pathId, request));
+    }
+
+    @PostMapping("/{pathId}/archive")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Ngừng dùng lộ trình đang dùng",
+        description = """
+            Chỉ người đang theo lộ trình còn thấy nó. Phát hành lại được.
+            """
+    )
+    public BaseResponse<ManagedPath> archive(@PathVariable @Positive Long pathId,
+                                             @Valid @RequestBody ChangePathStatus request) {
+        return BaseResponse.ok(paths.archive(pathId, request));
     }
 }

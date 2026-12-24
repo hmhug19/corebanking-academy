@@ -13,6 +13,7 @@ import org.springframework.stereotype.Repository;
 import vn.com.coreacademy.learning.constants.LearningCodes.AssignmentStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.CatalogStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.CourseStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
@@ -20,7 +21,7 @@ import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
 import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
 import vn.com.coreacademy.learning.constants.LearningCodes.ShareStatus;
 
-/** Đọc lộ trình học đã phát hành và các dữ kiện về từng khóa của một học viên; quy tắc nằm ở LearningPathService. */
+/** Đọc lộ trình học mà một học viên thấy và dữ kiện về từng khóa của người đó; quy tắc nằm ở LearningPathService. */
 @Repository
 @RequiredArgsConstructor
 public class LearningPathRepository {
@@ -49,13 +50,23 @@ public class LearningPathRepository {
                             boolean optional) {
     }
 
-    public List<PathRow> published(Long orgId) {
+    /** Lộ trình đang dùng của đơn vị, và lộ trình đã ngừng mà người này còn đang theo. */
+    public List<PathRow> visible(Long orgId, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select path_id, name, description, audience
-            from learning_hub.learning_paths
-            where owner_org_id = :org and status = :published
-            order by name, path_id
-            """, PathRow.class).setParameter("org", orgId).setParameter("published", PathStatus.PUBLISHED));
+            select p.path_id, p.name, p.description, p.audience
+            from learning_hub.learning_paths p
+            where p.owner_org_id = :org
+              and (p.status = :published
+                or (p.status = :archived and exists (
+                    select 1 from learning_hub.learning_path_members m
+                    where m.path_id = p.path_id and m.user_id = :user and m.state = :active)))
+            order by p.name, p.path_id
+            """, PathRow.class)
+            .setParameter("org", orgId)
+            .setParameter("user", userId)
+            .setParameter("published", PathStatus.PUBLISHED)
+            .setParameter("archived", PathStatus.ARCHIVED)
+            .setParameter("active", PathMemberState.ACTIVE));
     }
 
     public List<StageRow> stages(Collection<Long> pathIds) {

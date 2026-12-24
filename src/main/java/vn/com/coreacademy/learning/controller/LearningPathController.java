@@ -52,7 +52,7 @@ public class LearningPathController {
         description = """
             Chặng và khóa theo thứ tự, trạng thái của người gọi và việc làm được ngay với từng khóa.
             - Chỉ đọc: không ghi danh, không giao học, không đặt hạn.
-            - Lộ trình nháp, ngừng dùng, của đơn vị khác hoặc không tồn tại đều là LEARNING-NOT_FOUND.
+            - Lộ trình nháp, đã ngừng mà người gọi không theo, của đơn vị khác hoặc không tồn tại: LEARNING-NOT_FOUND.
             """
     )
     public BaseResponse<PathDetail> get(@PathVariable @Positive Long pathId) {

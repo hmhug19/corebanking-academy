@@ -29,7 +29,7 @@ import vn.com.coreacademy.learning.repository.LearningPathRepository.StageRow;
 
 /**
  * Lộ trình học của người gọi, chỉ đọc: không giao khóa, không đặt hạn và không chặn khóa nào. Học viên thấy lộ trình đã
- * phát hành của đúng đơn vị mình; lộ trình nháp, ngừng dùng, của đơn vị khác hoặc không tồn tại đều trả
+ * phát hành của đúng đơn vị mình, và lộ trình đã ngừng dùng mà mình còn đang theo; mọi lộ trình khác đều trả
  * LEARNING-NOT_FOUND để câu trả lời không lộ ra là trường hợp nào. Tiến độ tính từ các lần học, gồm cả khóa hoàn thành
  * trước khi có lộ trình.
  */
@@ -43,7 +43,7 @@ public class LearningPathService {
 
     public List<PathSummary> mine() {
         Actor actor = learner();
-        return details(actor, published(actor)).stream()
+        return details(actor, visiblePaths(actor)).stream()
             .map(path -> new PathSummary(path.pathId(), path.name(), path.audience(), path.state(),
                 path.requiredDone(), path.requiredTotal(), openStage(path.stages()) == null ? null
                     : openStage(path.stages()).name()))
@@ -52,7 +52,7 @@ public class LearningPathService {
 
     public PathDetail get(Long pathId) {
         Actor actor = learner();
-        List<PathRow> visible = published(actor).stream().filter(path -> path.pathId().equals(pathId)).toList();
+        List<PathRow> visible = visiblePaths(actor).stream().filter(path -> path.pathId().equals(pathId)).toList();
         if (visible.isEmpty()) {
             throw new BusinessException(LearningResponseCode.NOT_FOUND);
         }
@@ -65,8 +65,9 @@ public class LearningPathService {
         return actor;
     }
 
-    private List<PathRow> published(Actor actor) {
-        return actor.person().orgId() == null ? List.of() : paths.published(actor.person().orgId());
+    private List<PathRow> visiblePaths(Actor actor) {
+        return actor.person().orgId() == null ? List.of()
+            : paths.visible(actor.person().orgId(), actor.person().id());
     }
 
     private List<PathDetail> details(Actor actor, List<PathRow> rows) {

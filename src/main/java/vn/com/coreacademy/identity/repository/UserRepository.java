@@ -87,6 +87,14 @@ public interface UserRepository extends JpaRepository<UserAccount, String>, User
 
     boolean existsByTeamId(Long teamId);
 
+    @Query("""
+        select u.id
+        from UserAccount u
+        where u.teamId = :teamId
+        order by u.id
+        """)
+    List<String> findIdsByTeamId(@Param("teamId") Long teamId);
+
     List<UserAccount> findTop5ByTeamIdAndOrgIdOrderById(Long teamId, Long orgId);
 
     /**
