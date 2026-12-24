@@ -352,6 +352,19 @@ Chạy bằng `dev_user`, sau khi backup và diễn tập trên bản sao. Mã �
 Gỡ riêng lộ trình này: [learning_path_newcomer_rollback.sql](learning_path_newcomer_rollback.sql). Khóa, lần học và tiến độ
 giữ nguyên. Với dữ liệu demo, `FE-DEMO-C6` cố ý là bản nháp có video lỗi nên bước 3 dừng ở khóa này.
 
+### Lộ trình của nhóm
+
+Triển khai theo thứ tự: hai file `2026-12-25-*.sql` ở bước 1 (chạy file nào trước cũng được), backend, frontend. Backend cũ vẫn
+chạy trên schema mới. Chưa ai được giao gì cho đến khi một nhóm phát hành lộ trình. Người dùng đăng nhập lại để thấy menu.
+
+Tạm dừng: đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại backend. Không ai được tự giao hay sang chặng nữa; học, soạn
+lộ trình và giao thêm bằng tay vẫn chạy. Bật lại thì tác vụ xử lý phần còn chờ ở lượt đầu.
+
+Gỡ hẳn: triển khai lại frontend và backend bản trước, dừng mọi backend bản mới, rồi chạy
+`2026-12-25-path-assignments.rollback.sql`, sau đó `2026-12-25-team-learning-paths.rollback.sql`. Lần học, tiến độ, đợt giao và hạn
+giữ nguyên. Đợt giao của lộ trình trở thành đợt giao thường, nên học viên vẫn còn nghĩa vụ và hạn cho tới khi người quản lý
+đổi lịch hoặc thu hồi ở Giao học. Lộ trình của nhóm, thành viên và chặng đã mở mất hẳn; nâng cấp lại không khôi phục được.
+
 ## Bổ sung dữ liệu tổng hợp Dashboard và báo cáo
 
 [learning_hub_reporting.sql](learning_hub_reporting.sql) tạo `quiz_user_results` (một đề/học viên) và

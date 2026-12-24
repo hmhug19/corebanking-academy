@@ -45,6 +45,9 @@ services:
       # Trợ lý ngoài (MCP at /api/v1/mcp); app base URL defaults to the LMS origin.
       ASSISTANT_EXTERNAL_ENABLED: ${ASSISTANT_EXTERNAL_ENABLED:-true}
       ASSISTANT_EXTERNAL_APP_BASE_URL: ${ASSISTANT_EXTERNAL_APP_BASE_URL:-${SCORM_LMS_ORIGIN}}
+      # Set to false in .env.ubuntu and run `up` again to pause giving team learning paths.
+      LEARNING_PATH_TASK_ENABLED: ${LEARNING_PATH_TASK_ENABLED:-true}
+      LEARNING_PATH_TASK_POLL: ${LEARNING_PATH_TASK_POLL:-60s}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError}
     ports:
       - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-8019}:8019"
