@@ -143,6 +143,7 @@ public class LearningRepository {
                 or exists (select 1 from learning_hub.assignment_targets where team_id = :id)
                 or exists (select 1 from learning_hub.assignment_recipients where team_id_snapshot = :id)
                 or exists (select 1 from learning_hub.course_enrollments where team_id_snapshot = :id)
+                or exists (select 1 from learning_hub.learning_paths where owner_team_id = :id)
             """).setParameter("id", teamId).getSingleResult());
     }
 

@@ -932,8 +932,28 @@ Quy tắc, đều do backend tính:
   mở được.
 - Lộ trình nháp, lưu trữ, của đơn vị khác hoặc không tồn tại đều trả `LEARNING-NOT_FOUND`.
 
-Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Chưa có màn quản trị: nạp, phát hành và
-gỡ lộ trình bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
+Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Lộ trình của cả đơn vị không có màn quản
+trị: nạp, phát hành và gỡ bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
+
+### Lộ trình của nhóm
+
+Người có quyền quản lý học tập trên nhóm (giảng viên của nhóm, quản trị hoặc giảng viên của đơn vị, quản trị toàn hệ
+thống) soạn lộ trình của nhóm. Phạm vi OWN và nhóm khác nhận `CORE-ACCESS_DENIED`. Menu `LEARNING_PATH_MANAGEMENT` chỉ mở
+màn hình, không cấp quyền.
+
+| API | Trách nhiệm |
+|---|---|
+| GET `/learning-paths/teams` | Các nhóm người gọi quản lý, kèm `path {pathId, name, status}`; `null` khi nhóm chưa có lộ trình |
+| POST `/learning-paths` | `{teamId, name, description}`: tạo lộ trình nháp, mã do backend sinh |
+| GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion` và các chặng theo thứ tự |
+| PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays}]}`: lưu cả cây |
+
+- Mỗi nhóm có tối đa một lộ trình nháp hoặc đang dùng: tạo thêm trả `LEARNING-DUPLICATE`.
+- Khi lưu, thứ tự chặng lấy từ mảng; chặng có `stageId` giữ nguyên ID, chặng cũ không gửi lại bị xóa. `stageId` của lộ trình
+  khác hoặc lặp lại trả `LEARNING-INVALID_REFERENCE`.
+- `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
+- Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
+- Tạo và lưu ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

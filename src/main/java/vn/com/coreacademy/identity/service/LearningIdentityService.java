@@ -127,6 +127,14 @@ public class LearningIdentityService {
         return new TeamInfo(team.getId(), team.getOrgId(), team.getName());
     }
 
+    /** Nhóm đang hoạt động trong phạm vi đã tính cho người gọi, xếp theo đơn vị rồi tên nhóm. */
+    public List<TeamInfo> activeTeams(boolean all, Collection<Long> orgIds, Collection<Long> teamIds) {
+        var orgs = orgIds.isEmpty() ? Set.of(-1L) : orgIds;
+        var ids = teamIds.isEmpty() ? Set.of(-1L) : teamIds;
+        return teams.findActiveInScope(all, orgs, ids).stream()
+            .map(team -> new TeamInfo(team.getId(), team.getOrgId(), team.getName())).toList();
+    }
+
     /** Lọc đủ điều kiện học tại query và trả tối đa 501 để bên gọi phát hiện vượt ngưỡng 500. */
     public List<Person> learners(String kind, Collection<String> userIds, Collection<Long> orgIds, Long teamId) {
         if ("user".equals(kind) && userIds.isEmpty()) {
