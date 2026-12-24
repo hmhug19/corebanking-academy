@@ -158,6 +158,14 @@ public class PathAssignmentService {
         return takeBack(path, repository.activePathRecipients(path.pathId(), userId), reason, actor);
     }
 
+    /** Như {@link #takeBack} cho mọi khóa lộ trình đã giao nằm ngoài courseIds. */
+    @Transactional
+    public int takeBackOthers(OwnedPath path, String userId, Collection<Long> courseIds, String reason, String actor) {
+        lock.acquire();
+        return takeBack(path, repository.activePathRecipients(path.pathId(), userId).stream()
+            .filter(recipient -> !courseIds.contains(courseId(recipient))).toList(), reason, actor);
+    }
+
     private int takeBack(OwnedPath path, List<AssignmentRecipient> recipients, String reason, String actor) {
         int revoked = 0;
         for (AssignmentRecipient recipient : recipients) {
@@ -184,9 +192,12 @@ public class PathAssignmentService {
 
     private List<AssignmentRecipient> active(Long pathId, String userId, Collection<Long> courseIds) {
         return repository.activePathRecipients(pathId, userId).stream()
-            .filter(r -> courseIds.contains(repository.require(CourseAssignment.class, r.getAssignmentId())
-                .getCourseId()))
+            .filter(recipient -> courseIds.contains(courseId(recipient)))
             .toList();
+    }
+
+    private Long courseId(AssignmentRecipient recipient) {
+        return repository.require(CourseAssignment.class, recipient.getAssignmentId()).getCourseId();
     }
 
     private boolean finished(AssignmentRecipient recipient) {

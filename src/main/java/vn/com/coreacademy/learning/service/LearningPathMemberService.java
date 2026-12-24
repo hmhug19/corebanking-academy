@@ -3,6 +3,7 @@ package vn.com.coreacademy.learning.service;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +58,8 @@ public class LearningPathMemberService {
 
     private static final String AUDIT_ENTITY = "learning_path_member";
     private static final String LEFT_REASON = "Không còn ở trong nhóm.";
+
+    private static final String REMOVED_REASON = "Khóa không còn trong các chặng đã mở của lộ trình.";
 
     private final LearningRepository repository;
     private final LearningPathAdminRepository paths;
@@ -296,6 +299,10 @@ public class LearningPathMemberService {
     /**
      * Ghi các chặng vừa xong rồi, khi không còn chặng nào đang học, mở chặng tiếp theo; chặng đã xong sẵn được ghi và
      * đi qua ngay trong lượt này. Hết chặng thì lộ trình hoàn thành. Trả số chặng vừa mở.
+     * <p>
+     * Cũng đưa người đang theo về khớp lộ trình vừa sửa: hạn của chặng đang mở tính lại từ ngày mở, chặng mới nằm trước
+     * chặng đang học được mở luôn, khóa không còn trong chặng đã mở bị thu hồi. Chặng đã ghi xong không mở lại. Mọi sai
+     * lệch sửa ở đây phải được LearningPathMemberRepository.needingWork nhận ra, và ngược lại.
      */
     private int advance(LearningPath path, LearningPathMember member, Instant now, String actor) {
         List<LearningPathStage> stages = paths.stages(path.getId());
@@ -308,12 +315,14 @@ public class LearningPathMemberService {
         Map<Long, LearningPathStageProgress> progress = members.stageProgress(member.getId()).stream()
             .collect(Collectors.toMap(LearningPathStageProgress::getStageId, Function.identity()));
 
-        boolean studying = false;
-        for (LearningPathStage stage : stages) {
+        int lastStudied = -1;
+        for (int i = 0; i < stages.size(); i++) {
+            LearningPathStage stage = stages.get(i);
             LearningPathStageProgress current = progress.get(stage.getId());
             if (current != null && current.getCompletedAt() == null) {
                 if (unfinished.contains(stage.getId())) {
-                    studying = true;
+                    lastStudied = i;
+                    reschedule(current, stage, actor);
                 } else {
                     current.setCompletedAt(now);
                     repository.save(current, actor);
@@ -321,21 +330,19 @@ public class LearningPathMemberService {
             }
         }
 
+        boolean studying = lastStudied >= 0;
         int opened = 0;
-        for (LearningPathStage stage : stages) {
-            if (!studying && !progress.containsKey(stage.getId())) {
-                studying = unfinished.contains(stage.getId());
-                progress.put(stage.getId(), openStage(member, stage, now, studying ? null : now, actor));
+        for (int i = 0; i < stages.size(); i++) {
+            LearningPathStage stage = stages.get(i);
+            if ((!studying || i < lastStudied) && !progress.containsKey(stage.getId())) {
+                boolean toStudy = unfinished.contains(stage.getId());
+                progress.put(stage.getId(), openStage(member, stage, now, toStudy ? null : now, actor));
+                studying |= toStudy;
                 opened++;
             }
         }
 
-        for (LearningPathStageProgress stage : progress.values()) {
-            courses.getOrDefault(stage.getStageId(), List.of()).stream()
-                .filter(course -> course.issue() == null && !completed.contains(course.courseId()))
-                .forEach(course -> assignments.assign(owned(path), course.courseId(), member.getUserId(),
-                    terms(course, stage), now, actor));
-        }
+        assign(path, member, progress.values(), courses, completed, now, actor);
 
         if (!studying) {
             member.setState(PathMemberState.COMPLETED);
@@ -343,6 +350,49 @@ public class LearningPathMemberService {
             repository.save(member, actor);
         }
         return opened;
+    }
+
+    /** Giao khóa của các chặng đã mở và thu hồi khóa lộ trình từng giao mà nay không còn nằm trong chặng nào đã mở. */
+    private void assign(LearningPath path, LearningPathMember member, Collection<LearningPathStageProgress> opened,
+                        Map<Long, List<PathCourseRow>> courses, Set<Long> completed, Instant now, String actor) {
+        Set<Long> current = opened.stream()
+            .flatMap(stage -> courses.getOrDefault(stage.getStageId(), List.of()).stream())
+            .map(PathCourseRow::courseId).collect(Collectors.toSet());
+        assignments.takeBackOthers(owned(path), member.getUserId(), current, REMOVED_REASON, actor);
+
+        for (LearningPathStageProgress stage : opened) {
+            for (PathCourseRow course : courses.getOrDefault(stage.getStageId(), List.of())) {
+                if (completed.contains(course.courseId())) {
+                    continue;
+                }
+                Terms terms = terms(course, stage);
+                if (course.issue() == null) {
+                    assignments.assign(owned(path), course.courseId(), member.getUserId(), terms, now, actor);
+                } else {
+                    // Khóa tạm dừng không giao mới được, nhưng lượt đã giao vẫn phải theo hạn và yêu cầu mới.
+                    assignments.changeTerms(owned(path), member.getUserId(), List.of(course.courseId()), terms, actor);
+                }
+            }
+        }
+    }
+
+    private void reschedule(LearningPathStageProgress progress, LearningPathStage stage, String actor) {
+        Instant dueAt = dueAt(progress.getOpenedAt(), stage.getDueDays());
+        if (!Objects.equals(progress.getDueAt(), dueAt)) {
+            progress.setDueAt(dueAt);
+            repository.save(progress, actor);
+        }
+    }
+
+    /**
+     * Ghi tiến độ của những người này như tác vụ nền vừa chạy, để lộ trình sắp sửa không kéo họ lại chặng đã học xong.
+     * Gọi trong transaction đang giữ khóa ghi, trước khi đổi chặng và khóa.
+     */
+    void settle(LearningPath path, Collection<String> userIds, Instant now, String actor) {
+        for (String userId : userIds) {
+            members.find(path.getId(), userId).ifPresent(member -> advance(path, member, now, actor));
+        }
+        repository.flush();
     }
 
     private LearningPathStageProgress openStage(LearningPathMember member, LearningPathStage stage, Instant now,
@@ -369,7 +419,10 @@ public class LearningPathMemberService {
         return new OwnedPath(path.getId(), path.getOwnerOrgId(), path.getOwnerTeamId());
     }
 
-    /** Cuối ngày thứ dueDays sau ngày mở, theo ngày lịch Việt Nam; null khi chặng không đặt số ngày. */
+    /**
+     * Cuối ngày thứ dueDays sau ngày mở, theo ngày lịch Việt Nam; null khi chặng không đặt số ngày. Đổi cách tính thì
+     * đổi cả câu so hạn trong LearningPathMemberRepository.needingWork, nếu không mọi người bị xét lại mãi.
+     */
     private static Instant dueAt(Instant openedAt, Integer dueDays) {
         return dueDays == null ? null : LearningActivityService.localDate(openedAt).plusDays(dueDays)
             .atTime(LocalTime.of(23, 59, 59)).atZone(LearningActivityService.ZONE).toInstant();

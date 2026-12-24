@@ -60,17 +60,17 @@ class PathStandingReader {
                                            Map<Long, List<RequiredCourse>> required, Set<CompletedCourse> completed,
                                            Map<Long, OpenedStage> opened, Instant now) {
         boolean own = LearningPathRepository.OWN_STATES.contains(member.getState());
-        Map<Long, RequiredCount> counts = rows.stream().collect(Collectors.toMap(StageRow::stageId, row -> {
-            List<RequiredCourse> courses = required.getOrDefault(row.stageId(), List.of());
-            return new RequiredCount((int) courses.stream()
-                .filter(course -> completed.contains(new CompletedCourse(member.getUserId(), course.courseId())))
-                .count(), courses.size());
+        List<StageRow> dated = rows.stream().map(row -> own ? dated(row, opened.get(row.stageId())) : row).toList();
+        Map<Long, RequiredCount> counts = dated.stream().collect(Collectors.toMap(StageRow::stageId, row -> {
+            List<Boolean> done = required.getOrDefault(row.stageId(), List.of()).stream()
+                .map(course -> completed.contains(new CompletedCourse(member.getUserId(), course.courseId())))
+                .filter(finished -> PathProgress.counts(row, true, finished)).toList();
+            return new RequiredCount((int) done.stream().filter(finished -> finished).count(), done.size());
         }));
-        List<StageStanding> stages = PathProgress.stages(
-            rows.stream().map(row -> own ? dated(row, opened.get(row.stageId())) : row).toList(), counts,
+        List<StageStanding> stages = PathProgress.stages(dated, counts,
             new Following(own, PathMemberState.COMPLETED.equals(member.getState())), now);
-        RequiredCount total = new RequiredCount(counts.values().stream().mapToInt(RequiredCount::done).sum(),
-            counts.values().stream().mapToInt(RequiredCount::total).sum());
+        RequiredCount total = new RequiredCount(stages.stream().mapToInt(stage -> stage.required().done()).sum(),
+            stages.stream().mapToInt(stage -> stage.required().total()).sum());
 
         return new MemberStanding(member, total, own ? PathProgress.open(stages).orElse(null) : null,
             stages.stream().anyMatch(StageStanding::openingSoon), stages.stream().anyMatch(StageStanding::overdue));

@@ -39,11 +39,21 @@ final class PathProgress {
     }
 
     /**
-     * Chặng đầu tiên chưa mở cho biết còn bao nhiêu khóa bắt buộc, hoặc sắp mở khi các chặng đang mở đã học xong mà tác
-     * vụ nền chưa chạy tới.
+     * Khóa có tính vào số khóa bắt buộc của người này không: khóa bắt buộc thêm vào chặng đã ghi xong chỉ là tự chọn với
+     * họ, vì chặng đã xong thì giữ xong.
      */
-    static List<StageStanding> stages(List<StageRow> rows, Map<Long, RequiredCount> counts, Following following,
+    static boolean counts(StageRow stage, boolean required, boolean completed) {
+        return required && (completed || stage.completedAt() == null);
+    }
+
+    /**
+     * Chặng đầu tiên chưa mở cho biết còn bao nhiêu khóa bắt buộc, hoặc sắp mở khi các chặng đang mở đã học xong mà tác
+     * vụ nền chưa chạy tới. Người đã xong lộ trình chỉ thấy những chặng họ đã đi qua: chặng thêm sau đó không thuộc
+     * lộ trình của họ.
+     */
+    static List<StageStanding> stages(List<StageRow> all, Map<Long, RequiredCount> counts, Following following,
                                       Instant now) {
+        List<StageRow> rows = following.completed() ? all.stream().filter(row -> row.openedAt() != null).toList() : all;
         List<String> states = following.own() ? storedStates(rows) : computedStates(rows, counts);
         int remaining = 0;
         for (int i = 0; i < rows.size(); i++) {

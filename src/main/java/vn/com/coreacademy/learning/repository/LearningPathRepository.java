@@ -229,6 +229,19 @@ public class LearningPathRepository {
             .setParameter("completed", ProgressStatus.COMPLETED));
     }
 
+    /** Như {@link #completedCourses(Collection)} nhưng cho các khóa bất kỳ, kể cả khóa chưa nằm trong lộ trình. */
+    public List<CompletedCourse> completedCourses(Long pathId, Collection<Long> courseIds) {
+        return courseIds.isEmpty() ? List.of() : rows(entityManager.createNativeQuery("""
+            select distinct x.user_id, x.course_id
+            from learning_hub.learning_path_members m
+            join learning_hub.course_enrollments x on x.user_id = m.user_id
+            where m.path_id = :path and x.course_id in (:courses) and x.status = :completed
+            """, CompletedCourse.class)
+            .setParameter("path", pathId)
+            .setParameter("courses", courseIds)
+            .setParameter("completed", ProgressStatus.COMPLETED));
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> List<T> rows(Query query) {
         return query.getResultList();

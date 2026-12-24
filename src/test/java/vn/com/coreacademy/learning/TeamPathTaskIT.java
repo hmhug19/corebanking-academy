@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -23,6 +24,8 @@ import vn.com.coreacademy.assessment.support.AssessmentFixtures;
 import vn.com.coreacademy.assessment.support.AssessmentFixtures.Course;
 import vn.com.coreacademy.assessment.support.AssessmentIntegrationTest;
 import vn.com.coreacademy.learning.config.LearningPathTaskProperties;
+import vn.com.coreacademy.learning.repository.LearningPathMemberRepository;
+import vn.com.coreacademy.learning.repository.LearningPathMemberRepository.PathUser;
 import vn.com.coreacademy.learning.service.LearningPathMemberService;
 import vn.com.coreacademy.learning.service.LearningPathMemberService.RunResult;
 import vn.com.coreacademy.learning.service.LearningPathTask;
@@ -57,6 +60,9 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
 
     @Autowired
     private LearningPathMemberService members;
+
+    @Autowired
+    private LearningPathMemberRepository memberRows;
 
     @Autowired
     private ScormService scorm;
@@ -501,6 +507,298 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
     }
 
     @Test
+    void anAddedRequiredCourseCountsOnlyInStagesNotYetFinished() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course second = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, second, true),
+            stage(7, fixtures.course(), true));
+        String joined = member(team);
+        run();
+        complete(joined, first);
+        run();
+        Course toFinished = fixtures.course();
+        Course toOpen = fixtures.course();
+        Course toClosed = fixtures.course();
+
+        edit(path, stages -> {
+            courses(stages.get(0)).add(item(toFinished, true));
+            courses(stages.get(1)).add(item(toOpen, true));
+            courses(stages.get(2)).add(item(toClosed, true));
+        });
+        members.reconcileAll(LATER);
+
+        JsonNode mine = path(joined, path);
+        assertThat(states(mine)).containsExactly("completed", "open", "locked");
+        assertThat(mine.path("stages").findValuesAsText("requiredTotal")).containsExactly("1", "2", "2");
+        assertThat(mine.path("stages").get(0).path("courses").get(1).path("required").asBoolean()).isFalse();
+        assertThat(mine.path("requiredDone").asInt()).isEqualTo(1);
+        assertThat(mine.path("requiredTotal").asInt()).isEqualTo(5);
+        assertThat(learner(path, joined).path("requiredTotal").asInt()).as("người quản lý thấy cùng số").isEqualTo(5);
+        assertThat(obligation(joined, toFinished)).isEqualTo("optional until null");
+        assertThat(obligation(joined, toOpen)).as("hạn của chặng đang mở")
+            .isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(obligation(joined, toClosed)).isNull();
+        assertThat(waiting(path)).isEmpty();
+    }
+
+    @Test
+    void aRemovedCourseIsTakenBackUnlessItWasFinished() throws Exception {
+        long team = team();
+        Course kept = fixtures.course();
+        Course done = fixtures.course();
+        Course dropped = fixtures.course();
+        long path = publishedPath(team, stage(7, kept, true, done, true, dropped, true));
+        String joined = member(team);
+        run();
+        complete(joined, done);
+
+        edit(path, stages -> courses(stages.get(0)).removeIf(course -> !course.get("courseId").equals(kept.id())));
+        members.reconcileAll(LATER);
+
+        assertThat(obligation(joined, dropped)).isNull();
+        assertThat(obligation(joined, done)).isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(obligation(joined, kept)).isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(path(joined, path).path("requiredTotal").asInt()).isEqualTo(1);
+        assertThat(waiting(path)).isEmpty();
+
+        edit(path, stages -> courses(stages.get(0)).add(item(dropped, false)));
+        members.reconcileAll(LATER);
+        assertThat(obligation(joined, dropped)).as("thêm lại thì giao lại").isEqualTo("optional until null");
+    }
+
+    @Test
+    void changedDaysCountFromTheDayTheStageOpenedAndLeaveFinishedStagesAlone() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course open = fixtures.course();
+        Course paused = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, open, true, paused, true));
+        String joined = member(team);
+        run();
+        complete(joined, first);
+        run();
+        courseState(paused, "paused");
+
+        edit(path, stages -> stages.forEach(stage -> stage.put("dueDays", 10)));
+        members.reconcileAll(LATER);
+
+        assertThat(path(joined, path).path("stages").findValuesAsText("dueAt"))
+            .containsExactly("2026-01-12T16:59:59Z", "2026-01-15T16:59:59Z");
+        assertThat(obligation(joined, open)).isEqualTo("mandatory until 2026-01-15T16:59:59Z");
+        assertThat(obligation(joined, paused)).as("khóa tạm dừng vẫn theo hạn mới")
+            .isEqualTo("mandatory until 2026-01-15T16:59:59Z");
+        assertThat(obligation(joined, first)).isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(waiting(path)).isEmpty();
+
+        edit(path, stages -> {
+            stages.get(1).put("dueDays", null);
+            courses(stages.get(1)).get(1).put("required", false);
+        });
+        members.reconcileAll(LATER);
+        assertThat(obligation(joined, open)).isEqualTo("mandatory until null");
+        assertThat(obligation(joined, paused)).isEqualTo("optional until null");
+        assertThat(waiting(path)).isEmpty();
+    }
+
+    @Test
+    void aStagePlacedBeforeTheOpenOneOpensToo() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course open = fixtures.course();
+        Course inserted = fixtures.course();
+        Course last = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, open, true), stage(7, last, true));
+        String joined = member(team);
+        run();
+        complete(joined, first);
+        run();
+
+        edit(path, stages -> stages.add(1, stage(3, inserted, true)));
+        members.reconcileAll(LATER);
+
+        assertThat(states(path(joined, path))).containsExactly("completed", "open", "open", "locked");
+        assertThat(obligation(joined, inserted)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+        assertThat(obligation(joined, open)).as("chặng đang mở giữ hạn cũ")
+            .isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(waiting(path)).isEmpty();
+
+        complete(joined, open);
+        members.reconcileAll(LATER);
+        assertThat(states(path(joined, path))).as("còn chặng chèn thêm")
+            .containsExactly("completed", "open", "completed", "locked");
+        complete(joined, inserted);
+        members.reconcileAll(LATER);
+        assertThat(states(path(joined, path))).containsExactly("completed", "completed", "completed", "open");
+    }
+
+    @Test
+    void removingTheOpenStageTakesItsCoursesBackAndOpensTheNext() {
+        long team = team();
+        Course removed = fixtures.course();
+        Course next = fixtures.course();
+        long path = publishedPath(team, stage(7, removed, true), stage(3, next, true));
+        String joined = member(team);
+        run();
+
+        edit(path, stages -> stages.remove(0));
+        members.reconcileAll(LATER);
+
+        assertThat(states(path(joined, path))).containsExactly("open");
+        assertThat(obligation(joined, removed)).isNull();
+        assertThat(obligation(joined, next)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+        assertThat(waiting(path)).isEmpty();
+    }
+
+    @Test
+    void aRefusedEditChangesNothing() {
+        long team = team();
+        Course course = fixtures.course();
+        long path = publishedPath(team, stage(7, course, true));
+        String joined = member(team);
+        run();
+        JsonNode before = managed(path);
+        Course unfinished = fixtures.course();
+
+        Map<String, Object> broken = edited(path, stages -> {
+            courses(stages.get(0)).get(0).put("required", false);
+            stages.add(stage(3, unfinished, false));
+        });
+        JsonNode refused = api.error(ADMIN, api.put(broken, "/api/v1/learning-paths/{p}", path),
+            "LEARNING-PATH_NOT_PUBLISHABLE");
+        assertThat(refused.path("errors").findValuesAsText("field"))
+            .containsExactly("stages[0].courses", "stages[1].courses");
+        api.error(ADMIN, api.put(edited(path, List::clear), "/api/v1/learning-paths/{p}", path),
+            "LEARNING-PATH_NOT_PUBLISHABLE");
+
+        Map<String, Object> stale = edited(path, stages -> stages.get(0).put("dueDays", 30));
+        stale.put("expectedVersion", before.path("rowVersion").asLong() - 1);
+        api.error(ADMIN, api.put(stale, "/api/v1/learning-paths/{p}", path), "LEARNING-CONFLICT");
+        api.error(ADMIN, api.post(stale, "/api/v1/learning-paths/{p}/preview", path), "LEARNING-CONFLICT");
+
+        assertThat(managed(path)).isEqualTo(before);
+        assertThat(waiting(path)).isEmpty();
+        assertThat(obligation(joined, course)).isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+    }
+
+    @Test
+    void aCoursePausedAfterPublishingDoesNotBlockOtherEdits() {
+        long team = team();
+        Course paused = fixtures.course();
+        long path = publishedPath(team, stage(7, paused, true));
+        courseState(paused, "paused");
+
+        assertThat(edit(path, stages -> stages.get(0).put("dueDays", 9)).path("stages").get(0).path("dueDays").asInt())
+            .isEqualTo(9);
+    }
+
+    @Test
+    void thePreviewSavesNothingAndCountsThoseTheEditChanges() throws Exception {
+        long team = team();
+        String existing = member(team);
+        Course first = fixtures.course();
+        Course second = fixtures.course();
+        Course dropped = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, second, true, dropped, true));
+        String onFirst = member(team);
+        String onSecond = member(team);
+        String justFinishedFirst = member(team);
+        String finished = member(team);
+        run();
+        complete(onSecond, first);
+        complete(finished, first);
+        run();
+        complete(finished, second);
+        complete(finished, dropped);
+        run();
+        // Đã học xong chặng 1 nhưng tác vụ nền chưa chạy tới: chặng vẫn phải được tính là đã xong.
+        complete(justFinishedFirst, first);
+
+        Course added = fixtures.course();
+        Consumer<List<Map<String, Object>>> toFirstStage = stages -> courses(stages.get(0)).add(item(added, true));
+        JsonNode before = managed(path);
+        assertThat(preview(path, toFirstStage)).isEqualTo("1 affected, 1 added, 0 removed, []");
+        assertThat(managed(path)).isEqualTo(before);
+        assertThat(states(path(justFinishedFirst, path))).as("xem trước không ghi gì")
+            .containsExactly("open", "locked");
+        assertThat(obligation(onFirst, added)).isNull();
+
+        edit(path, toFirstStage);
+        members.reconcileAll(LATER);
+        assertThat(obligation(onFirst, added)).isEqualTo("mandatory until 2026-01-12T16:59:59Z");
+        assertThat(List.of(onSecond, justFinishedFirst, finished)).allSatisfy(user -> {
+            assertThat(states(path(user, path)).get(0)).isEqualTo("completed");
+            assertThat(obligation(user, added)).isNotEqualTo("mandatory until 2026-01-12T16:59:59Z");
+            assertThat(path(user, path).path("requiredTotal").asInt()).isEqualTo(3);
+        });
+        assertThat(path(onFirst, path).path("requiredTotal").asInt()).isEqualTo(4);
+
+        Consumer<List<Map<String, Object>>> fromSecondStage = stages -> courses(stages.get(1)).remove(1);
+        assertThat(preview(path, fromSecondStage)).isEqualTo("3 affected, 0 added, 1 removed, []");
+        assertThat(preview(path, stages -> stages.get(0).put("dueDays", 2))).as("chỉ chặng 1 đang mở của một người")
+            .isEqualTo("1 affected, 0 added, 0 removed, []");
+        assertThat(preview(path, stages -> stages.get(1).put("name", "Tên mới")))
+            .isEqualTo("0 affected, 0 added, 0 removed, []");
+        assertThat(preview(path, stages -> courses(stages.get(1)).clear()))
+            .isEqualTo("3 affected, 0 added, 2 removed, [stages[1].courses]");
+        assertThat(obligation(existing, first)).isNull();
+    }
+
+    @Test
+    void savingOnlyANameTouchesNoAssignment() throws Exception {
+        long team = team();
+        Course course = fixtures.course();
+        long path = publishedPath(team, stage(7, course, true), stage(7, fixtures.course(), true));
+        String joined = member(team);
+        run();
+        complete(joined, course);
+
+        edit(path, stages -> stages.get(0).put("name", "Tên mới"));
+
+        JsonNode mine = path(joined, path);
+        assertThat(mine.path("stages").get(0).path("name").asText()).isEqualTo("Tên mới");
+        assertThat(states(mine)).as("việc của tác vụ nền vẫn để cho tác vụ nền").containsExactly("open", "locked");
+    }
+
+    @Test
+    void someoneWhoReturnsAfterAnEditGetsTheEditedPath() throws Exception {
+        long team = team();
+        Course first = fixtures.course();
+        Course open = fixtures.course();
+        Course dropped = fixtures.course();
+        long path = publishedPath(team, stage(7, first, true), stage(7, open, true, dropped, true));
+        String person = member(team);
+        run();
+        complete(person, first);
+        run();
+        move(person, null);
+        run();
+        Course toFinished = fixtures.course();
+        Course toOpen = fixtures.course();
+        Course inserted = fixtures.course();
+
+        Consumer<List<Map<String, Object>>> change = stages -> {
+            courses(stages.get(0)).add(item(toFinished, true));
+            courses(stages.get(1)).remove(1);
+            courses(stages.get(1)).add(item(toOpen, true));
+            stages.get(1).put("dueDays", 10);
+            stages.add(1, stage(3, inserted, true));
+        };
+        assertThat(preview(path, change)).as("người đã rời nhóm không tính").startsWith("0 affected");
+        edit(path, change);
+        move(person, team);
+        assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 1, 1, 0, 0));
+
+        assertThat(states(path(person, path))).containsExactly("completed", "open", "open");
+        assertThat(obligation(person, toFinished)).isEqualTo("optional until null");
+        assertThat(obligation(person, inserted)).isEqualTo("mandatory until 2026-02-13T16:59:59Z");
+        assertThat(obligation(person, open)).isEqualTo("mandatory until 2026-01-15T16:59:59Z");
+        assertThat(obligation(person, toOpen)).isEqualTo("mandatory until 2026-01-15T16:59:59Z");
+        assertThat(obligation(person, dropped)).isNull();
+        assertThat(waiting(path)).isEmpty();
+    }
+
+    @Test
     void finishingAStageOpensTheNextOneWithItsOwnDueDate() throws Exception {
         long team = team();
         Course first = fixtures.course();
@@ -664,13 +962,12 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         run();
         assertThat(path(joined, path).path("state").asText()).isEqualTo("completed");
 
-        // Chưa sửa được lộ trình đang dùng qua API; chèn thẳng để có khóa bắt buộc thêm sau khi đã xong.
-        jdbc.update("""
-            insert into learning_hub.learning_path_courses (path_id, stage_id, course_id, is_required, sort_no,
-                created_by, updated_by)
-            select path_id, stage_id, ?, true, 2, created_by, updated_by
-            from learning_hub.learning_path_courses where path_id = ?
-            """, fixtures.course().id(), path);
+        JsonNode before = path(joined, path);
+        Course added = fixtures.course();
+        edit(path, stages -> {
+            courses(stages.get(0)).add(item(added, true));
+            stages.add(stage(7, fixtures.course(), true));
+        });
 
         assertThat(members.reconcileAll(LATER)).isEqualTo(new RunResult(0, 0, 0, 0, 0));
         JsonNode mine = path(joined, path);
@@ -678,6 +975,10 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         assertThat(mine.path("state").asText()).isEqualTo("completed");
         assertThat(states(mine)).containsExactly("completed");
         assertThat(openingSoon(mine)).containsExactly(false);
+        assertThat(mine.path("requiredTotal")).isEqualTo(before.path("requiredTotal"));
+        assertThat(learner(path, joined).path("requiredTotal").asInt()).isEqualTo(1);
+        assertThat(obligation(joined, added)).isNull();
+        assertThat(waiting(path)).isEmpty();
     }
 
     @Test
@@ -702,6 +1003,52 @@ class TeamPathTaskIT extends AssessmentIntegrationTest {
         members.reconcileAll(LATER);
         assertThat(path(joined, path).path("state").asText()).isEqualTo("completed");
         api.error(tooLate, get("/api/v1/me/learning/paths/{p}", path), "LEARNING-NOT_FOUND");
+    }
+
+    /** Sửa cây đang lưu rồi gửi lại cả cây như màn soạn; trả lộ trình vừa lưu. */
+    private JsonNode edit(long path, Consumer<List<Map<String, Object>>> change) {
+        return api.ok(ADMIN, api.put(edited(path, change), "/api/v1/learning-paths/{p}", path));
+    }
+
+    private Map<String, Object> edited(long path, Consumer<List<Map<String, Object>>> change) {
+        JsonNode saved = managed(path);
+        List<Map<String, Object>> stages = new ArrayList<>();
+        for (JsonNode row : saved.path("stages")) {
+            Map<String, Object> stage = stage(row.path("dueDays").isNull() ? null : row.path("dueDays").asInt());
+            stage.put("stageId", row.path("stageId").asLong());
+            stage.put("name", row.path("name").asText());
+            row.path("courses").forEach(course -> courses(stage).add(new HashMap<>(Map.of(
+                "courseId", course.path("courseId").asLong(), "required", course.path("required").asBoolean()))));
+            stages.add(stage);
+        }
+        change.accept(stages);
+        return new HashMap<>(Map.of("expectedVersion", saved.path("rowVersion").asLong(),
+            "name", saved.path("name").asText(), "stages", stages));
+    }
+
+    private String preview(long path, Consumer<List<Map<String, Object>>> change) {
+        JsonNode effect = api.ok(ADMIN, api.post(edited(path, change), "/api/v1/learning-paths/{p}/preview", path));
+        return "%d affected, %d added, %d removed, %s".formatted(effect.path("affectedLearners").asInt(),
+            effect.path("requiredAdded").asInt(), effect.path("requiredRemoved").asInt(),
+            effect.path("problems").findValuesAsText("field"));
+    }
+
+    private JsonNode managed(long path) {
+        return api.ok(ADMIN, get("/api/v1/learning-paths/{p}", path));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> courses(Map<String, Object> stage) {
+        return (List<Map<String, Object>>) stage.get("courses");
+    }
+
+    private static Map<String, Object> item(Course course, boolean required) {
+        return new HashMap<>(Map.of("courseId", course.id(), "required", required));
+    }
+
+    /** Người còn được tác vụ nền chọn; sau một lượt phải rỗng, nếu không họ bị xét lại mãi. */
+    private List<String> waiting(long path) {
+        return memberRows.needingWork().stream().filter(user -> user.pathId() == path).map(PathUser::userId).toList();
     }
 
     private RunResult run() {

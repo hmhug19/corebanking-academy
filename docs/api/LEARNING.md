@@ -957,6 +957,7 @@ màn hình, không cấp quyền.
 | GET `/learning-paths/courses?teamId=&q=&page=&size=` | Khóa đang hoạt động, đã xuất bản của đơn vị chứa nhóm, kể cả khóa của nhóm khác: `{courseId, code, title, programName}` |
 | GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion`, các chặng và khóa theo thứ tự |
 | PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays, courses[{courseId, required}]}]}`: lưu cả cây |
+| POST `/learning-paths/{pathId}/preview` | Cùng body với PUT, không lưu gì: `{affectedLearners, requiredAdded, requiredRemoved, problems[{field, code, message}]}` |
 | POST `/learning-paths/{pathId}/publish` | `{expectedVersion}`: phát hành lộ trình nháp hoặc đã ngừng dùng |
 | POST `/learning-paths/{pathId}/archive` | `{expectedVersion}`: ngừng dùng lộ trình đang dùng |
 | GET `/learning-paths/{pathId}/learners?state=&overdue=&assignable=&q=&page=&size=` | Người học: trạng thái, chặng đang học, số khóa bắt buộc đã xong, hạn, quá hạn |
@@ -988,7 +989,7 @@ màn hình, không cấp quyền.
 - **Rời nhóm và trở lại**: cùng tác vụ đó chuyển người đang `active` mà hồ sơ đã sang nhóm hoặc đơn vị khác, hoặc không còn
   nhóm, thành `left` và thu hồi như **Thu hồi** bên dưới; nhóm mới có lộ trình đang dùng thì họ là người mới ở đó, khóa đã xong
   vẫn được tính. Tài khoản bị khóa hay nhóm ngưng hoạt động không phải là rời nhóm. Người `left` trở lại và đủ điều kiện học
-  thì `active`, giữ nguyên lúc mở và hạn của các chặng, kể cả khi lộ trình đã ngừng dùng; nếu nhóm đã có lộ trình mới đang
+  thì `active`, giữ nguyên lúc mở và hạn của các chặng (hạn chỉ đổi khi số ngày của chặng đã được sửa), kể cả khi lộ trình đã ngừng dùng; nếu nhóm đã có lộ trình mới đang
   dùng thì họ theo lộ trình mới, trừ người có mặt từ trước (`existing`) ở lộ trình đó. Rời hay trở lại không đổi người
   `existing`, `completed` và `withdrawn`.
 - Mỗi lượt có thay đổi ghi log `Learning path run finished added= returned= opened= stopped= failed=`.
@@ -1005,7 +1006,19 @@ màn hình, không cấp quyền.
 - **Thu hồi**: chuyển sang `withdrawn` và thu hồi những khóa lộ trình đã giao mà người đó chưa học xong; tiến độ, điểm và lượt giao
   khác giữ nguyên. Tác vụ nền không tự giao lại. Người không đang theo trả `CORE-STATE_CONFLICT`.
 - Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.
-- `expectedVersion` cũ trả `LEARNING-CONFLICT`. Chỉ lưu được lộ trình nháp; trạng thái khác trả `CORE-STATE_CONFLICT`.
+- `expectedVersion` cũ trả `LEARNING-CONFLICT`, kể cả khi xem trước. Lộ trình đã ngừng dùng không lưu được: trả
+  `CORE-STATE_CONFLICT`.
+- **Sửa lộ trình đang dùng**: PUT lưu ngay cây mới, tác vụ nền đưa từng người đang theo về khớp ở lượt kế tiếp.
+  - Lộ trình phải còn ít nhất một chặng và mỗi chặng ít nhất một khóa bắt buộc, nếu không trả `LEARNING-PATH_NOT_PUBLISHABLE`
+    và không đổi gì. Khóa đã nằm trong lộ trình rồi mới tạm dừng không chặn việc lưu.
+  - Chặng đã xong giữ xong, kể cả khi vừa học xong mà tác vụ nền chưa ghi. Khóa bắt buộc thêm vào đó hiện là tự chọn với người
+    đã xong chặng và không tính vào số khóa bắt buộc của họ, trừ khi họ cũng đã học xong khóa đó.
+  - Chặng đang mở theo bản mới: khóa thêm được giao, khóa bỏ bị thu hồi nếu chưa học xong, hạn tính lại từ ngày mở chặng. Chặng
+    chưa mở nằm trước chặng đang học được mở luôn. Chặng bị xóa thì khóa của nó bị thu hồi và người đang học chặng đó đi tiếp.
+  - Người `completed` không đổi gì và không thấy chặng thêm sau khi họ xong. Người `left` trở lại thì theo cây mới.
+  - `preview` và PUT dùng chung một phép tính (`PathEditImpactReader`). `affectedLearners` là số người đang theo, còn ở trong nhóm và
+    đủ điều kiện học, có phần chưa học xong (chặng đang mở hoặc chưa mở) bị đổi; đổi tên hay mô tả cho kết quả 0. Audit
+    `LEARNING_PATH_SAVED` ghi lại cùng các số này.
 - Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
 - Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`; tác vụ nền ghi
   `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED`, hoặc hai mã của thu hồi khi người học rời nhóm, với người thực

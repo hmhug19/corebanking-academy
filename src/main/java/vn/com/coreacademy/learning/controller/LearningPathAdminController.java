@@ -28,6 +28,7 @@ import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.GivePathResult;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedPath;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.PathEditPreview;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.PathLearner;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPath;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.ChangePathStatus;
@@ -108,15 +109,33 @@ public class LearningPathAdminController {
     @ApiResponse(responseCode = "200",
         description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
     @Operation(
-        summary = "Lưu toàn bộ lộ trình nháp",
+        summary = "Lưu toàn bộ lộ trình nháp hoặc đang dùng",
         description = """
-            Thứ tự chặng và khóa lấy từ mảng; chặng có stageId giữ nguyên ID, chặng hoặc khóa không gửi lại bị xóa.
+            Lộ trình đang dùng được áp dụng ngay: tác vụ nền đưa người đang theo về khớp ở lượt kế tiếp.
+            - Lộ trình đang dùng phải giữ đủ điều kiện phát hành, nếu không trả LEARNING-PATH_NOT_PUBLISHABLE.
+            - Lộ trình đã ngừng dùng trả CORE-STATE_CONFLICT.
+            - Thứ tự chặng và khóa lấy từ mảng; chặng có stageId giữ nguyên ID, chặng hoặc khóa không gửi lại bị xóa.
             - Khóa mới thêm phải đang dùng được; khóa đã có trong lộ trình lưu được cả khi đang tạm dừng.
             - expectedVersion đã cũ trả LEARNING-CONFLICT và không đổi gì.
             """
     )
     public BaseResponse<ManagedPath> save(@PathVariable @Positive Long pathId, @Valid @RequestBody SavePath request) {
         return BaseResponse.ok(paths.save(pathId, request));
+    }
+
+    @PostMapping("/{pathId}/preview")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Xem trước ảnh hưởng của một lần lưu, không lưu gì",
+        description = """
+            Nhận đúng body của lần lưu. Lỗi chặn việc lưu trả trong problems.
+            - expectedVersion đã cũ trả LEARNING-CONFLICT.
+            """
+    )
+    public BaseResponse<PathEditPreview> preview(@PathVariable @Positive Long pathId,
+                                                 @Valid @RequestBody SavePath request) {
+        return BaseResponse.ok(paths.preview(pathId, request));
     }
 
     @PostMapping("/{pathId}/publish")

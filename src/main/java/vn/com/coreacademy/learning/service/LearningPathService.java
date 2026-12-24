@@ -104,8 +104,10 @@ public class LearningPathService {
             requiredDone(all), requiredTotal(all), open == null ? null : nextCourseId(open), path.own(), stages);
     }
 
-    private static List<PathStage> stages(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses,
+    private static List<PathStage> stages(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> all,
                                           Instant now) {
+        Map<Long, List<PathCourse>> courses = rows.stream().collect(Collectors.toMap(StageRow::stageId,
+            row -> all.getOrDefault(row.stageId(), List.of()).stream().map(course -> forStage(row, course)).toList()));
         Map<Long, RequiredCount> counts = courses.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
             entry -> new RequiredCount(requiredDone(entry.getValue()), requiredTotal(entry.getValue()))));
         return PathProgress.stages(rows, counts, new Following(path.own(), path.completed()), now).stream()
@@ -114,8 +116,15 @@ public class LearningPathService {
                 return new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), standing.state(),
                     standing.required().done(), standing.required().total(), standing.remainingToUnlock(),
                     standing.openingSoon(), row.openedAt(), row.dueAt(), standing.overdue(),
-                    courses.getOrDefault(row.stageId(), List.of()));
+                    courses.get(row.stageId()));
             }).toList();
+    }
+
+    private static PathCourse forStage(StageRow stage, PathCourse course) {
+        boolean required = PathProgress.counts(stage, course.required(),
+            ProgressStatus.COMPLETED.equals(course.state()));
+        return new PathCourse(course.courseId(), course.title(), required, course.state(), course.progressPercent(),
+            course.completedAt(), course.action(), course.blockedReason());
     }
 
     private static PathCourse course(CourseRow row) {

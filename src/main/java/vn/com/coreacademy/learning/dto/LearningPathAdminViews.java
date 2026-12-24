@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import vn.com.coreacademy.common.dto.FieldViolation;
 
 /** Lộ trình học của nhóm dưới góc nhìn của người quản lý. */
 public final class LearningPathAdminViews {
@@ -44,6 +45,15 @@ public final class LearningPathAdminViews {
 
     public record GivePathResult(
         @Schema(description = "Số người vừa được giao; người đang theo hoặc đã xong không tính.") int given) {
+    }
+
+    public record PathEditPreview(
+        @Schema(description = "Số người đang theo có phần chưa học xong bị thay đổi.") int affectedLearners,
+        @Schema(description = "Số khóa bắt buộc thêm vào lộ trình, kể cả khóa tự chọn chuyển thành bắt buộc.")
+        int requiredAdded,
+        @Schema(description = "Số khóa thôi bắt buộc hoặc bị bỏ khỏi lộ trình.") int requiredRemoved,
+        @Schema(description = "Mọi lỗi chặn việc lưu, field theo cây gửi lên; rỗng khi lưu được.")
+        List<FieldViolation> problems) {
     }
 
     public record ManagedPath(

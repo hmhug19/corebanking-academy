@@ -33,6 +33,7 @@ import vn.com.coreacademy.learning.dto.LearningPathAdminViews.CourseOption;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedCourse;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedPath;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.ManagedStage;
+import vn.com.coreacademy.learning.dto.LearningPathAdminViews.PathEditPreview;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPath;
 import vn.com.coreacademy.learning.dto.LearningPathAdminViews.TeamPathSummary;
 import vn.com.coreacademy.learning.dto.LearningPathRequests.ChangePathStatus;
@@ -47,8 +48,11 @@ import vn.com.coreacademy.learning.exception.LearningResponseCode;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.PathCourseRow;
 import vn.com.coreacademy.learning.repository.LearningPathAdminRepository.TeamPathRow;
+import vn.com.coreacademy.learning.repository.LearningPathMemberRepository;
 import vn.com.coreacademy.learning.repository.LearningRepository;
 import vn.com.coreacademy.learning.service.LearningAccessPolicy.SearchScope;
+import vn.com.coreacademy.learning.service.PathEditImpactReader.EditImpact;
+import vn.com.coreacademy.learning.service.PathEditImpactReader.StageTerms;
 import vn.com.coreacademy.learning.service.PathStandingReader.MemberStanding;
 
 /**
@@ -68,7 +72,9 @@ public class LearningPathAdminService {
     private final LearningWriteLock lock;
     private final IdentityAuditService audit;
     private final LearningPathMemberService members;
+    private final LearningPathMemberRepository memberRows;
     private final PathStandingReader standings;
+    private final PathEditImpactReader impacts;
 
     public List<TeamPath> teams() {
         Actor actor = access.actor();
@@ -130,19 +136,29 @@ public class LearningPathAdminService {
         return view(path, List.of());
     }
 
-    /** Thay toàn bộ cây trong một lần lưu; chặng đã có giữ nguyên ID để dữ liệu gắn với chặng không bị mất. */
+    /** Ảnh hưởng của một lần lưu mà không lưu gì; lỗi chặn việc lưu nằm trong kết quả chứ không phải exception. */
+    public PathEditPreview preview(Long pathId, SavePath request) {
+        PathEdit edit = assess(managed(access.actor(), pathId), request);
+        return new PathEditPreview(edit.impact().affected().size(), edit.impact().requiredAdded(),
+            edit.impact().requiredRemoved(), edit.problems());
+    }
+
+    /**
+     * Thay toàn bộ cây trong một lần lưu; chặng đã có giữ nguyên ID để dữ liệu gắn với chặng không bị mất. Với lộ trình
+     * đang dùng, tác vụ nền đưa từng người đang theo về khớp cây mới ở lượt kế tiếp.
+     */
     @Transactional
     public ManagedPath save(Long pathId, SavePath request) {
         Actor actor = access.actor();
         lock.acquire();
         LearningPath path = managed(actor, pathId);
-        LearningContentService.version(path, request.expectedVersion());
-        if (!PathStatus.DRAFT.equals(path.getStatus())) {
-            throw invalidState("Chỉ sửa được lộ trình đang ở trạng thái nháp.");
+        PathEdit edit = assess(path, request);
+        if (!edit.problems().isEmpty()) {
+            throw new BusinessException(edit.refusal(), edit.problems());
         }
+        members.settle(path, edit.impact().settling(), Instant.now(), actor.person().id());
         Map<Long, LearningPathCourse> existing = paths.courses(pathId).stream()
             .collect(Collectors.toMap(LearningPathCourse::getCourseId, Function.identity()));
-        requireValidCourses(path, request.stages(), existing.keySet());
 
         path.setName(request.name().strip());
         path.setDescription(optionalText(request.description()));
@@ -150,7 +166,9 @@ public class LearningPathAdminService {
         List<LearningPathStage> stages = replaceStages(path, request.stages(), actor.person().id());
         int courses = replaceCourses(stages, request.stages(), existing, actor.person().id());
 
-        record(actor, AuditAction.PATH_SAVED, path, Map.of("stages", stages.size(), "courses", courses));
+        record(actor, AuditAction.PATH_SAVED, path, Map.of("stages", stages.size(), "courses", courses,
+            "affectedLearners", edit.impact().affected().size(), "requiredAdded", edit.impact().requiredAdded(),
+            "requiredRemoved", edit.impact().requiredRemoved()));
         repository.flush();
         // Chỉ đổi chặng thì bản ghi lộ trình không đổi; ép tăng version để expectedVersion bảo vệ cả cây.
         repository.incrementVersion(path);
@@ -174,7 +192,10 @@ public class LearningPathAdminService {
             requireNoLivePath(path.getOwnerTeamId());
         }
         List<LearningPathStage> stages = paths.stages(pathId);
-        List<FieldViolation> problems = publishingProblems(stages, coursesByStage(path));
+        Map<Long, List<PathCourseRow>> courses = coursesByStage(path);
+        List<FieldViolation> problems = missingRequired(stages.stream().map(stage ->
+            courses.getOrDefault(stage.getId(), List.of()).stream().anyMatch(PathCourseRow::required)).toList());
+        problems.addAll(courseIssues(stages, courses));
         if (!problems.isEmpty()) {
             throw new BusinessException(LearningResponseCode.PATH_NOT_PUBLISHABLE, problems);
         }
@@ -204,22 +225,70 @@ public class LearningPathAdminService {
         return view(path, paths.stages(pathId));
     }
 
-    private static List<FieldViolation> publishingProblems(List<LearningPathStage> stages,
-                                                           Map<Long, List<PathCourseRow>> courses) {
-        if (stages.isEmpty()) {
-            return List.of(new FieldViolation("stages", "REQUIRED", "Lộ trình cần ít nhất một chặng."));
+    /** problems rỗng là lưu được; refusal là mã lỗi khi lưu mà còn problems. */
+    private record PathEdit(List<FieldViolation> problems, LearningResponseCode refusal, EditImpact impact) {
+    }
+
+    /**
+     * Xét một lần lưu trước khi đổi gì, dùng chung cho xem trước và lưu. Lộ trình đang dùng phải giữ đủ điều kiện phát
+     * hành; riêng khóa đã nằm trong lộ trình rồi mới tạm dừng thì không chặn, vì chặng chỉ chờ khóa đó mở lại.
+     */
+    private PathEdit assess(LearningPath path, SavePath request) {
+        LearningContentService.version(path, request.expectedVersion());
+        if (PathStatus.ARCHIVED.equals(path.getStatus())) {
+            throw invalidState("Phát hành lại lộ trình trước khi sửa.");
         }
+        List<LearningPathStage> stages = paths.stages(path.getId());
+        requireOwnStages(request.stages(), stages.stream().map(LearningPathStage::getId).collect(Collectors.toSet()));
+        Map<Long, Map<Long, Boolean>> courses = new HashMap<>();
+        Set<Long> existing = new HashSet<>();
+        for (LearningPathCourse course : paths.courses(path.getId())) {
+            courses.computeIfAbsent(course.getStageId(), id -> new HashMap<>())
+                .put(course.getCourseId(), course.isRequired());
+            existing.add(course.getCourseId());
+        }
+
+        List<FieldViolation> problems = invalidCourses(path, request.stages(), existing);
+        LearningResponseCode refusal = problems.isEmpty() ? LearningResponseCode.PATH_NOT_PUBLISHABLE
+            : LearningResponseCode.INVALID_REFERENCE;
+        if (PathStatus.PUBLISHED.equals(path.getStatus())) {
+            problems.addAll(missingRequired(request.stages().stream()
+                .map(stage -> stage.courses().stream().anyMatch(CourseInput::required)).toList()));
+        }
+
+        List<StageTerms> current = stages.stream().map(stage -> new StageTerms(stage.getId(), stage.getDueDays(),
+            courses.getOrDefault(stage.getId(), Map.of()))).toList();
+        List<StageTerms> proposed = request.stages().stream().map(stage -> new StageTerms(stage.stageId(),
+            stage.dueDays(), stage.courses().stream().collect(Collectors.toMap(CourseInput::courseId,
+                CourseInput::required, (first, repeated) -> first)))).toList();
+        return new PathEdit(problems, refusal, impacts.read(path, current, proposed));
+    }
+
+    /** hasRequired: từng chặng theo thứ tự có khóa bắt buộc hay không. */
+    private static List<FieldViolation> missingRequired(List<Boolean> hasRequired) {
+        List<FieldViolation> problems = new ArrayList<>();
+        if (hasRequired.isEmpty()) {
+            problems.add(new FieldViolation("stages", "REQUIRED", "Lộ trình cần ít nhất một chặng."));
+        }
+        for (int i = 0; i < hasRequired.size(); i++) {
+            if (!hasRequired.get(i)) {
+                problems.add(new FieldViolation("stages[" + i + "].courses", "REQUIRED",
+                    "Chặng cần ít nhất một khóa bắt buộc."));
+            }
+        }
+        return problems;
+    }
+
+    private static List<FieldViolation> courseIssues(List<LearningPathStage> stages,
+                                                     Map<Long, List<PathCourseRow>> courses) {
         List<FieldViolation> problems = new ArrayList<>();
         for (int i = 0; i < stages.size(); i++) {
-            String field = "stages[" + i + "].courses";
             List<PathCourseRow> rows = courses.getOrDefault(stages.get(i).getId(), List.of());
-            if (rows.stream().noneMatch(PathCourseRow::required)) {
-                problems.add(new FieldViolation(field, "REQUIRED", "Chặng cần ít nhất một khóa bắt buộc."));
-            }
             for (int j = 0; j < rows.size(); j++) {
-                if (rows.get(j).issue() != null) {
-                    problems.add(new FieldViolation(field + "[" + j + "]", rows.get(j).issue().toUpperCase(Locale.ROOT),
-                        issueMessage(rows.get(j).issue())));
+                String issue = rows.get(j).issue();
+                if (issue != null) {
+                    problems.add(new FieldViolation("stages[" + i + "].courses[" + j + "]",
+                        issue.toUpperCase(Locale.ROOT), issueMessage(issue)));
                 }
             }
         }
@@ -240,7 +309,7 @@ public class LearningPathAdminService {
      * Khóa mới thêm phải giao được. Nhờ vậy người quản lý một nhóm cũng không dò được tên khóa chưa xuất bản hoặc của
      * đơn vị khác bằng cách lưu mã khóa. Khóa đã nằm trong lộ trình rồi mới tạm dừng thì vẫn lưu được.
      */
-    private void requireValidCourses(LearningPath path, List<StageInput> stages, Set<Long> existing) {
+    private List<FieldViolation> invalidCourses(LearningPath path, List<StageInput> stages, Set<Long> existing) {
         Set<Long> added = stages.stream().flatMap(stage -> stage.courses().stream()).map(CourseInput::courseId)
             .filter(id -> !existing.contains(id)).collect(Collectors.toSet());
         Set<Long> usable = Set.copyOf(paths.usableCourseIds(path.getOwnerOrgId(), added));
@@ -260,9 +329,7 @@ public class LearningPathAdminService {
                 }
             }
         }
-        if (!problems.isEmpty()) {
-            throw new BusinessException(LearningResponseCode.INVALID_REFERENCE, problems);
-        }
+        return problems;
     }
 
     /** Khóa còn lại giữ nguyên bản ghi kể cả khi sang chặng khác. Trả số khóa của lộ trình. */
@@ -299,10 +366,14 @@ public class LearningPathAdminService {
     private List<LearningPathStage> replaceStages(LearningPath path, List<StageInput> inputs, String actorId) {
         Map<Long, LearningPathStage> existing = new HashMap<>();
         paths.stages(path.getId()).forEach(stage -> existing.put(stage.getId(), stage));
-        requireOwnStages(inputs, existing.keySet());
 
         Set<Long> kept = inputs.stream().map(StageInput::stageId).filter(Objects::nonNull).collect(Collectors.toSet());
-        existing.values().stream().filter(stage -> !kept.contains(stage.getId())).forEach(repository::remove);
+        List<LearningPathStage> removed = existing.values().stream()
+            .filter(stage -> !kept.contains(stage.getId())).toList();
+        if (!removed.isEmpty()) {
+            memberRows.forgetStages(removed.stream().map(LearningPathStage::getId).toList());
+            removed.forEach(repository::remove);
+        }
         freePositions(inputs, existing);
 
         List<LearningPathStage> saved = new ArrayList<>();
