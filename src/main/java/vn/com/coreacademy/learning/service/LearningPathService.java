@@ -1,7 +1,7 @@
 package vn.com.coreacademy.learning.service;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -26,10 +26,12 @@ import vn.com.coreacademy.learning.repository.LearningPathRepository;
 import vn.com.coreacademy.learning.repository.LearningPathRepository.CourseRow;
 import vn.com.coreacademy.learning.repository.LearningPathRepository.PathRow;
 import vn.com.coreacademy.learning.repository.LearningPathRepository.StageRow;
+import vn.com.coreacademy.learning.service.PathProgress.Following;
+import vn.com.coreacademy.learning.service.PathProgress.RequiredCount;
 
 /**
  * Lộ trình học của người gọi, chỉ đọc: không giao khóa, không đặt hạn và không chặn khóa nào. Học viên thấy lộ trình đã
- * phát hành của đúng đơn vị mình; lộ trình nháp, ngừng dùng, của đơn vị khác hoặc không tồn tại đều trả
+ * phát hành của đúng đơn vị mình, và lộ trình đã ngừng dùng mà mình đang theo hoặc đã xong; mọi lộ trình khác đều trả
  * LEARNING-NOT_FOUND để câu trả lời không lộ ra là trường hợp nào. Tiến độ tính từ các lần học, gồm cả khóa hoàn thành
  * trước khi có lộ trình.
  */
@@ -43,16 +45,16 @@ public class LearningPathService {
 
     public List<PathSummary> mine() {
         Actor actor = learner();
-        return details(actor, published(actor)).stream()
+        return details(actor, visiblePaths(actor)).stream()
             .map(path -> new PathSummary(path.pathId(), path.name(), path.audience(), path.state(),
                 path.requiredDone(), path.requiredTotal(), openStage(path.stages()) == null ? null
-                    : openStage(path.stages()).name()))
+                    : openStage(path.stages()).name(), path.own()))
             .toList();
     }
 
     public PathDetail get(Long pathId) {
         Actor actor = learner();
-        List<PathRow> visible = published(actor).stream().filter(path -> path.pathId().equals(pathId)).toList();
+        List<PathRow> visible = visiblePaths(actor).stream().filter(path -> path.pathId().equals(pathId)).toList();
         if (visible.isEmpty()) {
             throw new BusinessException(LearningResponseCode.NOT_FOUND);
         }
@@ -65,8 +67,9 @@ public class LearningPathService {
         return actor;
     }
 
-    private List<PathRow> published(Actor actor) {
-        return actor.person().orgId() == null ? List.of() : paths.published(actor.person().orgId());
+    private List<PathRow> visiblePaths(Actor actor) {
+        return actor.person().orgId() == null ? List.of()
+            : paths.visible(actor.person().orgId(), actor.person().id());
     }
 
     private List<PathDetail> details(Actor actor, List<PathRow> rows) {
@@ -79,53 +82,49 @@ public class LearningPathService {
             .courses(ids, actor.person().id(), orgId, identity.activeAncestorIds(orgId)).stream()
             .collect(Collectors.groupingBy(CourseRow::stageId,
                 Collectors.mapping(LearningPathService::course, Collectors.toList())));
-        Map<Long, List<StageRow>> stages = paths.stages(ids).stream()
+        Map<Long, List<StageRow>> stages = paths.stages(ids, actor.person().id()).stream()
             .collect(Collectors.groupingBy(StageRow::pathId));
-        return rows.stream().map(row -> detail(row, stages.getOrDefault(row.pathId(), List.of()), courses)).toList();
+        Instant now = Instant.now();
+        return rows.stream().map(row -> detail(row, stages.getOrDefault(row.pathId(), List.of()), courses, now))
+            .toList();
     }
 
-    private static PathDetail detail(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses) {
-        List<PathStage> stages = stages(rows, courses);
+    private static PathDetail detail(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> courses,
+                                     Instant now) {
+        List<PathStage> stages = stages(path, rows, courses, now);
         List<PathCourse> all = stages.stream().flatMap(stage -> stage.courses().stream()).toList();
         PathStage open = openStage(stages);
         String state = ProgressStatus.IN_PROGRESS;
-        if (open == null && !stages.isEmpty()) {
+        if (path.own() ? path.completed() : open == null && !stages.isEmpty()) {
             state = ProgressStatus.COMPLETED;
         } else if (all.stream().allMatch(course -> ProgressStatus.NOT_STARTED.equals(course.state()))) {
             state = ProgressStatus.NOT_STARTED;
         }
         return new PathDetail(path.pathId(), path.name(), path.description(), path.audience(), state,
-            requiredDone(all), requiredTotal(all), open == null ? null : nextCourseId(open), stages);
+            requiredDone(all), requiredTotal(all), open == null ? null : nextCourseId(open), path.own(), stages);
     }
 
-    /**
-     * Chặng xong khi mọi khóa bắt buộc đã xong; chặng chưa xong đầu tiên là chặng đang mở, các chặng chưa xong còn lại
-     * chưa mở. Chặng sau có thể xong trước vì khóa học được bằng nguồn khác vẫn được tính.
-     */
-    private static List<PathStage> stages(List<StageRow> rows, Map<Long, List<PathCourse>> courses) {
-        List<PathStage> stages = new ArrayList<>();
-        Integer remaining = null;
-        boolean opened = false;
-        for (StageRow row : rows) {
-            List<PathCourse> items = courses.getOrDefault(row.stageId(), List.of());
-            int done = requiredDone(items);
-            int total = requiredTotal(items);
-            String state = PathStageState.LOCKED;
-            Integer remainingToUnlock = null;
-            if (done == total) {
-                state = PathStageState.COMPLETED;
-            } else if (!opened) {
-                state = PathStageState.OPEN;
-                opened = true;
-                remaining = total - done;
-            } else {
-                remainingToUnlock = remaining;
-                remaining = null;
-            }
-            stages.add(new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), state, done, total,
-                remainingToUnlock, items));
-        }
-        return stages;
+    private static List<PathStage> stages(PathRow path, List<StageRow> rows, Map<Long, List<PathCourse>> all,
+                                          Instant now) {
+        Map<Long, List<PathCourse>> courses = rows.stream().collect(Collectors.toMap(StageRow::stageId,
+            row -> all.getOrDefault(row.stageId(), List.of()).stream().map(course -> forStage(row, course)).toList()));
+        Map<Long, RequiredCount> counts = courses.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
+            entry -> new RequiredCount(requiredDone(entry.getValue()), requiredTotal(entry.getValue()))));
+        return PathProgress.stages(rows, counts, new Following(path.own(), path.completed()), now).stream()
+            .map(standing -> {
+                StageRow row = standing.stage();
+                return new PathStage(row.stageId(), row.name(), row.description(), row.dueDays(), standing.state(),
+                    standing.required().done(), standing.required().total(), standing.remainingToUnlock(),
+                    standing.openingSoon(), row.openedAt(), row.dueAt(), standing.overdue(),
+                    courses.get(row.stageId()));
+            }).toList();
+    }
+
+    private static PathCourse forStage(StageRow stage, PathCourse course) {
+        boolean required = PathProgress.counts(stage, course.required(),
+            ProgressStatus.COMPLETED.equals(course.state()));
+        return new PathCourse(course.courseId(), course.title(), required, course.state(), course.progressPercent(),
+            course.completedAt(), course.action(), course.blockedReason());
     }
 
     private static PathCourse course(CourseRow row) {

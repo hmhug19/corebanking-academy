@@ -235,6 +235,7 @@ nhưng chưa có API Quiz Engine hoạt động (riêng dòng `placement=final` 
 - Lưu draft bằng PUT thay toàn bộ cây và cấp lại ID con; lấy lại ID sau mỗi lần lưu. Published revision bất biến; draft/copy tạo cây độc lập, không reset enrollment cũ.
 - Giao học kích hoạt ngay và chốt người nhận kể cả startAt trong tương lai. Tối đa 500 người/đợt. Cùng khóa/bản/lần học giữ một enrollment; nhiều nguồn giữ đủ recipients/target_sources. Retake không cho tạo khi còn lần học đang mở, cần chính sách đóng kỳ riêng nếu muốn chuyển.
 - Quản lý đợt giao sau khi tạo (API 37–40): danh sách theo đơn vị giao chỉ cần quyền quản lý `assigningOrgId`, lọc `courseId` tùy chọn, sort `id|startAt|dueAt|title`; mỗi dòng kèm `courseCode`, `courseTitle` (tên bản đã giao), `targets`, `people` (người nhận active), `completed` (lần học `completed`), `progressPercent` (completed*100/people, làm tròn xuống) và `overdue` (chưa hoàn thành, `effectiveDueAt` đã qua). Đổi lịch thay `startAt/dueAt/reminderEnabled/reminderDaysBefore` cho đợt và mọi người nhận active, hủy nhắc `pending` rồi lập lại; cần `expectedVersion` của đợt. Nhắc học ngay tạo nhắc in-app cho người nhận active chưa hoàn thành, tối đa một lần mỗi người mỗi ngày Asia/Ho_Chi_Minh (khóa `manual:recipient:{id}:{yyyy-MM-dd}`); đợt không có hạn trả lỗi validation `dueAt`. Thu hồi cả đợt chuyển `status=revoked`, thu hồi mọi người nhận active với cùng lý do, hủy nhắc; enrollment/điểm/tiến độ giữ nguyên. Đợt đã thu hồi không đổi lịch/nhắc được (`LEARNING-CONFLICT`); gọi thu hồi lại trả kết quả hiện tại.
+- `assignment.pathId` khác `null` là đợt giao do một lộ trình tạo: mỗi lộ trình, khóa và phiên bản có một đợt, hạn riêng nằm ở `recipients[].effectiveDueAt` còn `dueAt` của đợt để trống. Đợt này vẫn xem được, nhưng đổi lịch, nhắc học, thu hồi (cả đợt hoặc một người) và xem trước/đổi phiên bản trả `CORE-VALIDATION_FAILED` với `errors[0]` = `pathId`/`MANAGED_BY_PATH`. Người đang học dở mà có thêm nghĩa vụ từ lộ trình thì đợt giao tay của cùng lần học cũng không đổi phiên bản được (`canTransfer`=`canRelearn`=false). Giao theo lộ trình không có API riêng (`PathAssignmentService`) và không nới điều kiện giao trực tiếp.
 - enrollment_origin giữ nguồn tạo lần học ban đầu; self_enrolled_at ghi nhận quyền tự đăng ký riêng nếu học viên đăng ký thêm sau khi đã được giao. Thu hồi giao không xóa quyền tự đăng ký còn hợp lệ và không viết lại nguồn ban đầu.
 - Date/time trong JSON là ISO-8601 có offset hoặc Z. API nhận thời điểm đầy đủ; FE quy đổi ngày chọn sang cuối ngày Asia/Bangkok khi cần. Thời lượng lưu giây.
 - Nội dung text hiện hỗ trợ Markdown/plain, từ chối HTML. FE phải render an toàn và sanitize Markdown/link theo ngữ cảnh; API không cung cấp HTML đã sanitize.
@@ -914,8 +915,8 @@ lượt giao hay lần học. Lộ trình không chặn khóa nào; chặng `loc
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/me/learning/paths` | Danh sách `{pathId, name, audience, state, requiredDone, requiredTotal, currentStageName}` |
-| GET `/me/learning/paths/{pathId}` | Các chặng và khóa theo thứ tự, kèm `nextCourseId` |
+| GET `/me/learning/paths` | Danh sách `{pathId, name, audience, state, requiredDone, requiredTotal, currentStageName, own}` |
+| GET `/me/learning/paths/{pathId}` | Các chặng và khóa theo thứ tự, kèm `own` và `nextCourseId` |
 
 Quy tắc, đều do backend tính:
 
@@ -923,16 +924,108 @@ Quy tắc, đều do backend tính:
   làm mất trạng thái này.
 - **Chặng** `completed` khi mọi khóa `required` hoàn thành; chặng chưa xong đầu tiên là `open`, các chặng chưa xong sau
   đó là `locked`. `required` là của lộ trình, không phải `defaultRequirement` của khóa.
-- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên sau chặng `open`. `dueDays` là số ngày dự kiến, không phải hạn.
+  Đây là cách tính của lộ trình chỉ để tham khảo.
+- Trong lộ trình của mình (`own`), trạng thái chặng theo dữ liệu đã lưu: đã ghi xong thì giữ `completed`, đã mở thì giữ
+  `open`, chưa mở là `locked`. Học xong chặng đang mở mà tác vụ nền chưa chạy tới thì chặng `locked` kế tiếp có
+  `openingSoon = true` ("sẽ mở trong ít phút"). Lộ trình chỉ `completed` khi tác vụ nền đã ghi, và từ đó giữ nguyên.
+- `remainingToUnlock` chỉ có ở chặng `locked` đầu tiên khi chặng `open` còn khóa bắt buộc chưa xong. `dueDays` là số ngày
+  của chặng, không phải hạn.
+- `own` là `true` khi người gọi đang theo hoặc đã xong lộ trình của nhóm; `false` là chỉ xem để tham khảo. Trong lộ trình
+  của mình, chặng đã mở có `openedAt`, `dueAt` (cuối ngày `Asia/Ho_Chi_Minh`, `null` khi chặng không đặt số ngày) và
+  `overdue`; quá hạn vẫn học tiếp được.
 - `action` là `study` (đã có lần học hoặc lượt giao mở được), `enroll` (được tự đăng ký) hoặc `null`. Khi `null`,
   `blockedReason` là `awaiting_assignment`, `not_started_yet` hoặc `unavailable`. Điều kiện phải khớp với bước mở khóa
   và tự đăng ký trong `LearningAssignmentService`: đổi một bên thì đổi cả `LearningPathRepository`.
 - `nextCourseId` lấy trong chặng `open`: khóa bắt buộc trước, đang học trước, rồi theo thứ tự; `null` khi chưa khóa nào
   mở được.
-- Lộ trình nháp, lưu trữ, của đơn vị khác hoặc không tồn tại đều trả `LEARNING-NOT_FOUND`.
+- Lộ trình của nhóm khi phát hành hiện cho mọi học viên của đơn vị để tham khảo.
+- Lộ trình nháp, của đơn vị khác, không tồn tại, hoặc đã ngừng dùng mà người gọi không theo và chưa hoàn thành đều trả `LEARNING-NOT_FOUND`.
 
-Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Chưa có màn quản trị: nạp, phát hành và
-gỡ lộ trình bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
+Dữ liệu nằm ở `learning_paths`, `learning_path_stages`, `learning_path_courses`. Lộ trình của cả đơn vị không có màn quản
+trị: nạp, phát hành và gỡ bằng script, xem [docs/sql/README.md](../sql/README.md#lộ-trình-học).
+
+### Lộ trình của nhóm
+
+Người có quyền quản lý học tập trên nhóm (giảng viên của nhóm, quản trị hoặc giảng viên của đơn vị, quản trị toàn hệ
+thống) soạn lộ trình của nhóm. Phạm vi OWN và nhóm khác nhận `CORE-ACCESS_DENIED`. Menu `LEARNING_PATH_MANAGEMENT` chỉ mở
+màn hình, không cấp quyền.
+
+| API | Trách nhiệm |
+|---|---|
+| GET `/learning-paths/teams` | Các nhóm người gọi quản lý, kèm `path {pathId, name, status, activeLearners, overdueLearners}`; `null` khi nhóm chưa có lộ trình |
+| POST `/learning-paths` | `{teamId, name, description}`: tạo lộ trình nháp, mã do backend sinh |
+| GET `/learning-paths/courses?teamId=&q=&page=&size=` | Khóa đang hoạt động, đã xuất bản của đơn vị chứa nhóm, kể cả khóa của nhóm khác: `{courseId, code, title, programName}` |
+| GET `/learning-paths/{pathId}` | Lộ trình để soạn, kèm `rowVersion`, các chặng và khóa theo thứ tự |
+| PUT `/learning-paths/{pathId}` | `{expectedVersion, name, description, stages[{stageId, name, description, dueDays, courses[{courseId, required}]}]}`: lưu cả cây |
+| POST `/learning-paths/{pathId}/preview` | Cùng body với PUT, không lưu gì: `{affectedLearners, requiredAdded, requiredRemoved, problems[{field, code, message}]}` |
+| POST `/learning-paths/{pathId}/publish` | `{expectedVersion}`: phát hành lộ trình nháp hoặc đã ngừng dùng |
+| POST `/learning-paths/{pathId}/archive` | `{expectedVersion}`: ngừng dùng lộ trình đang dùng |
+| GET `/learning-paths/{pathId}/learners?state=&overdue=&assignable=&q=&page=&size=` | Người học: trạng thái, chặng đang học, số khóa bắt buộc đã xong, hạn, quá hạn |
+| POST `/learning-paths/{pathId}/learners` | `{userIds}` (tối đa 100): giao lộ trình cho người đang ở trong nhóm, trả `{given}` |
+| POST `/learning-paths/{pathId}/learners/{userId}/withdraw` | `{reason}` (tối đa 500 ký tự): thu hồi lộ trình của một người đang theo |
+
+- Mỗi nhóm có tối đa một lộ trình nháp hoặc đang dùng: tạo thêm trả `LEARNING-DUPLICATE`.
+- Khi lưu, thứ tự chặng lấy từ mảng; chặng có `stageId` giữ nguyên ID, chặng cũ không gửi lại bị xóa. `stageId` của lộ trình
+  khác hoặc lặp lại trả `LEARNING-INVALID_REFERENCE`.
+- `dueDays` null là chặng không có hạn. Mỗi khóa chỉ một lần trong lộ trình. Khóa mới thêm phải dùng được; khóa đã có
+  trong lộ trình rồi mới tạm dừng vẫn lưu được. Lỗi khóa trả `LEARNING-INVALID_REFERENCE`, đủ mọi khóa sai trong
+  `errors` với `field` là `stages[i].courses[j]`.
+- `courses[].issue` là lý do khóa không giao được: `paused`, `archived`, `unpublished`, `catalog_unavailable` hoặc
+  `other_org`; `null` khi dùng được.
+- Phát hành cần ít nhất một chặng, mỗi chặng ít nhất một khóa bắt buộc và mọi khóa dùng được. Còn thiếu thì trả
+  `LEARNING-PATH_NOT_PUBLISHABLE` với mọi lỗi trong `errors`; `field` là `stages`, `stages[i].courses` hoặc
+  `stages[i].courses[j]`.
+- Mỗi lần phát hành ghi mọi tài khoản đang ở trong nhóm mà chưa có dòng vào `learning_path_members` với trạng thái
+  `existing`, bất kể vai trò và trạng thái tài khoản. Phát hành chưa giao khóa cho ai.
+- **Tự giao cho người mới**: tác vụ nền chạy mỗi `app.learning.path-task.poll-interval` (mặc định 60 giây) trên các lộ trình
+  đang dùng. Người ở trong nhóm, chưa có dòng thành viên và đủ điều kiện được giao học (tài khoản hoạt động, vai trò
+  `LEARNER`, đã đổi mật khẩu tạm) thành `active` và được mở chặng 1. Hạn là ngày mở cộng số ngày của chặng, cuối ngày giờ
+  Việt Nam. Khóa bắt buộc giao `mandatory` kèm hạn, khóa tự chọn giao `optional` không hạn; khóa đã từng hoàn thành hoặc
+  đang không dùng được thì không giao.
+- **Sang chặng tiếp theo**: cùng tác vụ đó xét người đang `active`, kể cả ở lộ trình đã ngừng dùng. Mọi khóa bắt buộc của
+  chặng đang mở đã hoàn thành thì ghi chặng xong và mở chặng kế tiếp với hạn riêng; chặng đã xong sẵn được ghi và đi qua
+  trong cùng lượt; hết chặng thì thành viên `completed` và không bị xét lại. Quá hạn không chặn gì. Khóa đang tạm dừng hoặc
+  chưa xuất bản giữ chặng lại; khi khóa dùng được, lượt sau giao với hạn của chặng. Chỉ người có việc cần làm mới được chọn.
+- **Rời nhóm và trở lại**: cùng tác vụ đó chuyển người đang `active` mà hồ sơ đã sang nhóm hoặc đơn vị khác, hoặc không còn
+  nhóm, thành `left` và thu hồi như **Thu hồi** bên dưới; nhóm mới có lộ trình đang dùng thì họ là người mới ở đó, khóa đã xong
+  vẫn được tính. Tài khoản bị khóa hay nhóm ngưng hoạt động không phải là rời nhóm. Người `left` trở lại và đủ điều kiện học
+  thì `active`, giữ nguyên lúc mở và hạn của các chặng (hạn chỉ đổi khi số ngày của chặng đã được sửa), kể cả khi lộ trình đã ngừng dùng; nếu nhóm đã có lộ trình mới đang
+  dùng thì họ theo lộ trình mới, trừ người có mặt từ trước (`existing`) ở lộ trình đó. Từng rời nhiều lộ trình đã ngừng
+  dùng của nhóm thì chỉ đi tiếp lộ trình dừng sau cùng. Rời hay trở lại không đổi người
+  `existing`, `completed` và `withdrawn`.
+- **Mỗi người chỉ theo một lộ trình của một nhóm cùng lúc**: còn `active` ở lộ trình đã ngừng dùng thì tác vụ nền không giao
+  hay mở lại lộ trình khác của nhóm cho họ. Nhóm có đơn vị hoặc cấp trên đã ngưng thì chưa ai được giao hay sang chặng.
+- Mỗi lượt có thay đổi ghi log `Learning path run finished added= returned= updated= opened= stopped= failed=`.
+- Mỗi người một transaction: chạy lại hoặc chạy song song không tạo trùng, lỗi của một người ghi log
+  (`Learning path member failed`) và thử lại ở lượt sau. Đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại để tạm dừng;
+  mọi chức năng khác vẫn chạy.
+- **Theo dõi**: tiến độ, chặng đang học và quá hạn tính bằng `PathProgress`, cùng quy tắc với bản đồ của học viên. Chỉ người
+  `active` hoặc `completed` có chặng và hạn. `activeLearners` là số người `active`, `overdueLearners` là số người trong đó có
+  chặng quá hạn. `openingSoon = true` khi người đó đã học xong chặng đang mở mà tác vụ nền chưa mở chặng kế tiếp. Người từng
+  theo được giao lại mà đã học xong trong lúc nghỉ thì đi tiếp ngay trong lần giao. Các bộ lọc cộng dồn; `assignable=true` chỉ giữ người giao thêm được.
+- **Giao thêm**: chỉ với lộ trình đang dùng, nếu không trả `CORE-STATE_CONFLICT`. Người đang theo hoặc đã xong không đổi gì. Có
+  người ngoài nhóm, chưa đủ điều kiện học hoặc còn đang theo một lộ trình khác của nhóm (thu hồi lộ trình đó trước) thì
+  không giao cho ai và trả `LEARNING-INVALID_REFERENCE` với `field` là `userIds[i]`. Người từng bị thu hồi hoặc rời nhóm đi tiếp các chặng đã mở, giữ nguyên lúc mở và hạn.
+- **Thu hồi**: chuyển sang `withdrawn` và thu hồi những khóa lộ trình đã giao mà người đó chưa học xong; tiến độ, điểm và lượt giao
+  khác giữ nguyên. Tác vụ nền không tự giao lại. Người không đang theo trả `CORE-STATE_CONFLICT`.
+- Phát hành lại lộ trình đã ngừng khi nhóm đã có lộ trình khác đang soạn hoặc đang dùng trả `LEARNING-DUPLICATE`.
+- `expectedVersion` cũ trả `LEARNING-CONFLICT`, kể cả khi xem trước. Lộ trình đã ngừng dùng không lưu được: trả
+  `CORE-STATE_CONFLICT`.
+- **Sửa lộ trình đang dùng**: PUT lưu ngay cây mới, tác vụ nền đưa từng người đang theo về khớp ở lượt kế tiếp.
+  - Lộ trình phải còn ít nhất một chặng và mỗi chặng ít nhất một khóa bắt buộc, nếu không trả `LEARNING-PATH_NOT_PUBLISHABLE`
+    và không đổi gì. Khóa đã nằm trong lộ trình rồi mới tạm dừng không chặn việc lưu.
+  - Chặng đã xong giữ xong, kể cả khi vừa học xong mà tác vụ nền chưa ghi. Khóa bắt buộc thêm vào đó hiện là tự chọn với người
+    đã xong chặng và không tính vào số khóa bắt buộc của họ, trừ khi họ cũng đã học xong khóa đó.
+  - Chặng đang mở theo bản mới: khóa thêm được giao, khóa bỏ bị thu hồi nếu chưa học xong, hạn tính lại từ ngày mở chặng. Chặng
+    chưa mở nằm trước chặng đang học được mở luôn. Chặng bị xóa thì khóa của nó bị thu hồi và người đang học chặng đó đi tiếp.
+  - Người `completed` không đổi gì và không thấy chặng thêm sau khi họ xong. Người `left` trở lại thì theo cây mới.
+  - `preview` và PUT dùng chung một phép tính (`PathEditImpactReader`). `affectedLearners` là số người đang theo, còn ở trong nhóm và
+    đủ điều kiện học, có phần chưa học xong (chặng đang mở hoặc chưa mở) bị đổi; đổi tên hay mô tả cho kết quả 0. Audit
+    `LEARNING_PATH_SAVED` ghi lại cùng các số này.
+- Lộ trình của cả đơn vị không đọc hay sửa được qua cụm API này: trả `LEARNING-NOT_FOUND`.
+- Ghi audit `LEARNING_PATH_CREATED`, `LEARNING_PATH_SAVED`, `LEARNING_PATH_PUBLISHED`, `LEARNING_PATH_ARCHIVED`; tác vụ nền ghi
+  `LEARNING_PATH_MEMBER_STARTED` và `LEARNING_COURSE_ASSIGNED`, hoặc hai mã của thu hồi khi người học rời nhóm, với người thực
+  hiện `SYSTEM`. Giao thêm ghi hai mã đầu với mã cán bộ của người giao; thu hồi ghi `LEARNING_PATH_MEMBER_STOPPED` và `LEARNING_ASSIGNMENT_REVOKED`. Nhóm có lộ trình không xóa được.
 
 ### Đối chiếu tình huống demo và phần phát triển tiếp
 

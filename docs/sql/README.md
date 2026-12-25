@@ -66,7 +66,7 @@ Thứ tự `scripts/local-db-init.sh` chạy, mỗi file một lần với `ON_E
 | # | File | Ghi chú |
 |---|---|---|
 | 1 | `learning_hub_identity.sql` | Schema, 7 tài khoản demo, RBAC |
-| 2 | `learning_hub_learning.sql` | 41 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`, `learning_paths`) |
+| 2 | `learning_hub_learning.sql` | 43 bảng Learning (gồm `learning_activity_days`, `lesson_notes`, `lesson_bookmarks`, `lesson_feedback`, `learning_paths`) |
 | 2a | `upgrade/2026-11-09-chat-room-games.sql` | Ví token, lịch sử Trên/Dưới, bàn Caro 50×50 và trigger cộng token từ XP mới |
 | 3 | `learning_hub_media_progress.sql` | Extension media/tiến độ |
 | 4 | `learning_hub_assessment.sql` | Quiz Engine; cần Identity + Learning, nằm trước Knowledge/Community |
@@ -173,6 +173,8 @@ Chạy toàn bộ file với `-v ON_ERROR_STOP=1`, mật khẩu qua `PGPASSWORD`
 | `2026-11-04-lesson-feedback.sql` | Bảng `lesson_feedback` (đánh giá sao, nhận xét công khai, câu hỏi giảng viên và báo nội dung của học viên trên một bài học; `status` chỉ có với câu hỏi và báo nội dung; xóa mềm, có CHECK về nội dung, trạng thái và neo, không FK, không UNIQUE) cùng hai index một phần; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu bảng | `2026-11-04-lesson-feedback.rollback.sql` in số dòng của bảng rồi xóa index và bảng, mất mọi phản hồi |
 | `2026-11-03-lesson-player-modes.sql` | Hai cột `jsonb` có thể NULL trên `lesson_blocks`: `video_chapters` (mốc) và `transcript` (đoạn transcript) của khối video; không FK, không UNIQUE; chạy lại an toàn. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột | `2026-11-03-lesson-player-modes.rollback.sql` in số khối đang có mốc hoặc transcript rồi xóa hai cột, mất dữ liệu đó |
 | `2026-12-24-learning-paths.sql` | Ba bảng `learning_paths`, `learning_path_stages`, `learning_path_courses` cho lộ trình học; chạy một lần, lần hai báo bảng đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: backend vẫn khởi động khi thiếu bảng nhưng API lộ trình trả `CORE-INTERNAL_ERROR` | `2026-12-24-learning-paths.rollback.sql` xóa ba bảng, mất mọi lộ trình; lần học và tiến độ giữ nguyên |
+| `2026-12-25-path-assignments.sql` | Cột `course_assignments.path_id` (đợt giao do lộ trình tạo; NULL là giao bằng tay) và unique index một đợt cho mỗi lộ trình, khóa, phiên bản; chạy một lần, lần hai báo cột đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: thiếu cột thì backend không khởi động | `2026-12-25-path-assignments.rollback.sql` xóa cột; đợt giao, người nhận và hạn giữ nguyên, trở thành đợt giao thường |
+| `2026-12-25-team-learning-paths.sql` | `learning_paths.owner_team_id` (nhóm sở hữu; NULL là lộ trình của cả đơn vị, lộ trình đã nạp giữ NULL), index duy nhất: mỗi nhóm tối đa một lộ trình nháp hoặc đang dùng, bảng `learning_path_members` (ai thuộc lộ trình của nhóm và trạng thái), bảng `learning_path_stage_progress` (chặng đã mở cho từng người, kèm hạn), và chức năng `LEARNING_PATH_MANAGEMENT` ("Lộ trình của nhóm", `/admin/paths`) cho ADMIN, SUPER_ADMIN, INSTRUCTOR. Chạy sau `2026-12-24-learning-paths.sql`; chạy lần hai báo cột đã tồn tại và không đổi gì. **Chạy trước khi triển khai backend**: `ddl-auto=validate` từ chối khởi động nếu thiếu cột hoặc bảng. Người dùng đăng nhập lại để thấy menu | Rollback `2026-12-25-path-assignments` trước nếu đã chạy, để không còn đợt giao trỏ tới lộ trình đã xóa. `2026-12-25-team-learning-paths.rollback.sql` xóa mọi lộ trình của nhóm cùng thành viên và chặng đã mở, cột và chức năng; lộ trình của cả đơn vị, lần học và tiến độ giữ nguyên |
 
 ```bash
 psql -h <host> -U <user> -d <database> -v ON_ERROR_STOP=1 -f docs/sql/upgrade/2026-11-01-learner-quiz.sql
@@ -318,7 +320,7 @@ cho kiểm chứng vector. Hạ tầng S3/video/worker/crash đã kiểm local; 
 
 ## Bổ sung module Learning
 
-Backend hiện có thêm 46 API Learning và 41 bảng được định nghĩa tại
+Backend hiện có thêm 46 API Learning và 43 bảng được định nghĩa tại
 [learning_hub_learning.sql](learning_hub_learning.sql). Review và chạy file Learning **một lần sau Identity**
 trên môi trường được phép, trước khi chạy bản ứng dụng có entity Learning. File không có FK/REFERENCES,
 không seed/reset/cấp quyền và không sửa 8 bảng Identity. Không chạy lại trên schema đã có các bảng Learning;
@@ -340,7 +342,7 @@ SQL Identity dưới đây vẫn là nguồn khởi tạo duy nhất của **c�
 Chạy bằng `dev_user`, sau khi backup và diễn tập trên bản sao. Mã đơn vị và mã khóa nằm ở đầu mỗi file: đối chiếu với DB
 đích trước khi chạy, mặc định là mã của dữ liệu demo.
 
-1. `upgrade/2026-12-24-learning-paths.sql` rồi mới triển khai backend và frontend.
+1. `upgrade/2026-12-24-learning-paths.sql`, `upgrade/2026-12-25-team-learning-paths.sql`, `upgrade/2026-12-25-path-assignments.sql` rồi mới triển khai backend và frontend.
 2. [learning_path_newcomer_load.sql](learning_path_newcomer_load.sql): nạp lộ trình Người mới ở trạng thái **nháp**. Dừng
    và không đổi gì khi thiếu hoặc lặp mã khóa, hoặc lộ trình đã có.
 3. [learning_path_newcomer_publish.sql](learning_path_newcomer_publish.sql): phát hành. Dừng và nêu tên khóa chưa xuất bản
@@ -349,6 +351,19 @@ Chạy bằng `dev_user`, sau khi backup và diễn tập trên bản sao. Mã �
 
 Gỡ riêng lộ trình này: [learning_path_newcomer_rollback.sql](learning_path_newcomer_rollback.sql). Khóa, lần học và tiến độ
 giữ nguyên. Với dữ liệu demo, `FE-DEMO-C6` cố ý là bản nháp có video lỗi nên bước 3 dừng ở khóa này.
+
+### Lộ trình của nhóm
+
+Triển khai theo thứ tự: hai file `2026-12-25-*.sql` ở bước 1 (chạy file nào trước cũng được), backend, frontend. Backend cũ vẫn
+chạy trên schema mới. Chưa ai được giao gì cho đến khi một nhóm phát hành lộ trình. Người dùng đăng nhập lại để thấy menu.
+
+Tạm dừng: đặt `LEARNING_PATH_TASK_ENABLED=false` rồi khởi động lại backend. Không ai được tự giao hay sang chặng nữa; học, soạn
+lộ trình và giao thêm bằng tay vẫn chạy. Bật lại thì tác vụ xử lý phần còn chờ ở lượt đầu.
+
+Gỡ hẳn: triển khai lại frontend và backend bản trước, dừng mọi backend bản mới, rồi chạy
+`2026-12-25-path-assignments.rollback.sql`, sau đó `2026-12-25-team-learning-paths.rollback.sql`. Lần học, tiến độ, đợt giao và hạn
+giữ nguyên. Đợt giao của lộ trình trở thành đợt giao thường, nên học viên vẫn còn nghĩa vụ và hạn cho tới khi người quản lý
+đổi lịch hoặc thu hồi ở Giao học. Lộ trình của nhóm, thành viên và chặng đã mở mất hẳn; nâng cấp lại không khôi phục được.
 
 ## Bổ sung dữ liệu tổng hợp Dashboard và báo cáo
 
@@ -488,7 +503,7 @@ Nguồn SQL duy nhất: [learning_hub_identity.sql](learning_hub_identity.sql), 
 ## Nội dung
 
 - 8 bảng: orgs, teams, users, roles, functions, role_functions, user_roles, audit_log; kèm comment cho từng bảng/cột và 12 index.
-- 5 vai trò: SUPER_ADMIN, ADMIN, LEARNER, INSTRUCTOR, REPORT_VIEWER; 19 chức năng (gồm AI_ASSISTANT, route /assistant, cấp cho mọi vai trò; AI_FEEDBACK_REVIEW không cấp cho vai trò nào, người vận hành cấp tay cho người xem phản hồi) và mapping màn hình hiện có. Danh mục màn hình không có nghĩa backend đã triển khai API khóa học/thi/báo cáo.
+- 5 vai trò: SUPER_ADMIN, ADMIN, LEARNER, INSTRUCTOR, REPORT_VIEWER; 20 chức năng (gồm AI_ASSISTANT, route /assistant, cấp cho mọi vai trò; AI_FEEDBACK_REVIEW không cấp cho vai trò nào, người vận hành cấp tay cho người xem phản hồi) và mapping màn hình hiện có. Danh mục màn hình không có nghĩa backend đã triển khai API khóa học/thi/báo cáo.
 - Một tổ chức gốc trong phạm vi demo: BIDV110B803 — Ban Quản lý và phát triển Core Banking (UNIT). 15 nhóm/bộ phận giữ nguyên mã và tên từ dữ liệu nguồn; gồm Ban Giám đốc, BA&QC, phát triển Core/Kênh, tích hợp, quản trị và hỗ trợ. Không tạo phòng trung gian hoặc node cha ngoài phạm vi; HO/WORK_LOGIC là loại nguồn, không thay trực tiếp org_type nội bộ.
 - Đây là baseline seed cũ: các nhóm trực thuộc UNIT vẫn đọc được nhưng backend mới chỉ cho tạo nhóm trong DEPARTMENT. Môi trường mới muốn theo cơ cấu Trụ sở chính → Ban → nhóm cần lập kế hoạch khởi tạo/nâng cấp tương ứng; không chạy đè baseline lên DB có dữ liệu.
 - 7 tài khoản LOCAL, 8 phân quyền theo đúng cặp role/scope và một audit khởi tạo. ID số tự tăng được database sinh; dữ liệu tham chiếu bằng mã, không cần chỉnh sequence.

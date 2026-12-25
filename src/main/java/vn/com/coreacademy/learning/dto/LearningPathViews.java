@@ -6,7 +6,10 @@ import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
-/** Lộ trình học dưới góc nhìn của một học viên. Mọi trạng thái tính khi đọc từ các lần học, không lưu riêng. */
+/**
+ * Lộ trình học dưới góc nhìn của một học viên. Trạng thái khóa tính khi đọc từ các lần học; trạng thái chặng lấy từ
+ * chặng đã lưu với lộ trình của chính học viên, và tính khi đọc với lộ trình chỉ để tham khảo.
+ */
 public final class LearningPathViews {
     private LearningPathViews() {
     }
@@ -18,7 +21,8 @@ public final class LearningPathViews {
         @Schema(description = "not_started, in_progress hoặc completed.") String state,
         @Schema(description = "Số khóa bắt buộc đã xong.") int requiredDone,
         int requiredTotal,
-        @Schema(description = "Tên chặng đang mở; null khi đã xong mọi chặng.") String currentStageName) {
+        @Schema(description = "Tên chặng đang mở; null khi đã xong mọi chặng.") String currentStageName,
+        @Schema(description = "true: lộ trình của chính người gọi; false: chỉ để tham khảo.") boolean own) {
     }
 
     public record PathDetail(
@@ -31,6 +35,7 @@ public final class LearningPathViews {
         int requiredTotal,
         @Schema(description = "Khóa nên học tiếp trong chặng đang mở; null khi không có khóa nào học được ngay.")
         Long nextCourseId,
+        @Schema(description = "true: lộ trình của chính người gọi; false: chỉ để tham khảo.") boolean own,
         List<PathStage> stages) {
     }
 
@@ -38,13 +43,20 @@ public final class LearningPathViews {
         Long stageId,
         String name,
         String description,
-        @Schema(description = "Số ngày dự kiến, chưa phải hạn học; null khi không đặt.") Integer dueDays,
-        @Schema(description = "locked, open hoặc completed. locked không chặn khóa mà học viên học được bằng nguồn khác.")
+        @Schema(description = "Số ngày của chặng, chưa phải hạn học (xem dueAt); null khi không đặt.") Integer dueDays,
+        @Schema(description = "locked, open hoặc completed. locked không chặn khóa học được bằng nguồn khác.")
         String state,
         int requiredDone,
         int requiredTotal,
         @Schema(description = "Số khóa bắt buộc còn lại ở chặng đang mở; chỉ có ở chặng chưa mở đầu tiên sau nó.")
         Integer remainingToUnlock,
+        @Schema(description = "Chặng tiếp theo của lộ trình của mình đã đủ điều kiện, sẽ mở trong ít phút.")
+        boolean openingSoon,
+        @Schema(description = "Lúc chặng mở cho người gọi; null khi chưa mở hoặc lộ trình chỉ để tham khảo.")
+        Instant openedAt,
+        @Schema(description = "Hạn của chặng, cuối ngày Asia/Ho_Chi_Minh; null khi không có hạn hoặc chưa mở.")
+        Instant dueAt,
+        @Schema(description = "Đã quá dueAt mà chặng chưa xong; vẫn học tiếp được.") boolean overdue,
         List<PathCourse> courses) {
     }
 
