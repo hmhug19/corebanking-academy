@@ -159,6 +159,7 @@ public abstract class AssessmentIntegrationTest {
         registry.add("app.storage.s3.secret-key", () -> "test-only-secret");
         registry.add("app.knowledge.worker.poll-interval", () -> "1h");
         registry.add("app.learning.course-index.poll-interval", () -> "1h");
+        registry.add("app.learning.path-task.poll-interval", () -> "1h");
         registry.add("app.assistant.generation.poll-interval", () -> "1h");
         registry.add("app.knowledge.storage-dir", () -> System.getProperty("java.io.tmpdir") + "/knowledge-test");
         // Test gọi job tự nộp trực tiếp; scheduler không được tự chạy xen vào dữ liệu đang dựng.

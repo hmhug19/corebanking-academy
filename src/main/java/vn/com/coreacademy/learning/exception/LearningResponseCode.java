@@ -43,6 +43,8 @@ public enum LearningResponseCode implements ApiResponseCode {
         "Tham chiếu chưa hợp lệ"),
     NOT_PUBLISHABLE("LEARNING-NOT_PUBLISHABLE", "Khóa học chưa đủ nội dung hoặc tài nguyên để xuất bản.",
         "Chưa thể xuất bản"),
+    PATH_NOT_PUBLISHABLE("LEARNING-PATH_NOT_PUBLISHABLE",
+        "Lộ trình còn thiếu nội dung hoặc có khóa không dùng được. Hãy xem từng chặng.", "Chưa thể phát hành"),
     CATALOG_UNAVAILABLE("LEARNING-CATALOG_UNAVAILABLE",
         "Lĩnh vực, chương trình hoặc phân hệ của khóa học chưa xuất bản, đang tạm dừng hoặc đã lưu trữ. "
             + "Vui lòng liên hệ người quản lý đào tạo.", "Danh mục chưa mở học"),

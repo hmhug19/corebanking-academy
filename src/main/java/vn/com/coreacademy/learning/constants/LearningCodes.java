@@ -46,6 +46,33 @@ public final class LearningCodes {
         }
     }
 
+    /** Quan hệ của một người với lộ trình của nhóm; không có dòng nào là người mới, chưa được xét. */
+    public static final class PathMemberState {
+        /** Đã ở trong nhóm khi lộ trình phát hành: không có nghĩa vụ. */
+        public static final String EXISTING = "existing";
+        public static final String ACTIVE = "active";
+        public static final String COMPLETED = "completed";
+        public static final String LEFT = "left";
+        public static final String WITHDRAWN = "withdrawn";
+        public static final String PATTERN = EXISTING + "|" + ACTIVE + "|" + COMPLETED + "|" + LEFT + "|" + WITHDRAWN;
+
+        private PathMemberState() {
+        }
+    }
+
+    /** Lý do một khóa trong lộ trình của nhóm không giao được; null khi khóa dùng được. */
+    public static final class PathCourseIssue {
+        public static final String OTHER_ORG = "other_org";
+        public static final String PAUSED = "paused";
+        public static final String ARCHIVED = "archived";
+        public static final String UNPUBLISHED = "unpublished";
+        /** Lĩnh vực, chương trình hoặc phân hệ của khóa không còn xuất bản. */
+        public static final String CATALOG_UNAVAILABLE = "catalog_unavailable";
+
+        private PathCourseIssue() {
+        }
+    }
+
     /** Trạng thái chặng tính cho một học viên; không lưu trong database. */
     public static final class PathStageState {
         public static final String LOCKED = "locked";
@@ -538,6 +565,12 @@ public final class LearningCodes {
         public static final String MEDIA_RETRY_REQUESTED = "LEARNING_MEDIA_RETRY_REQUESTED";
         public static final String MODULE_SAVED = "LEARNING_MODULE_SAVED";
         public static final String MODULE_DELETED = "LEARNING_MODULE_DELETED";
+        public static final String PATH_ARCHIVED = "LEARNING_PATH_ARCHIVED";
+        public static final String PATH_CREATED = "LEARNING_PATH_CREATED";
+        public static final String PATH_MEMBER_STARTED = "LEARNING_PATH_MEMBER_STARTED";
+        public static final String PATH_MEMBER_STOPPED = "LEARNING_PATH_MEMBER_STOPPED";
+        public static final String PATH_PUBLISHED = "LEARNING_PATH_PUBLISHED";
+        public static final String PATH_SAVED = "LEARNING_PATH_SAVED";
         public static final String PROGRAM_COPIED = "LEARNING_PROGRAM_COPIED";
         public static final String PROGRAM_DELETED = "LEARNING_PROGRAM_DELETED";
         public static final String PROGRAM_SAVED = "LEARNING_PROGRAM_SAVED";

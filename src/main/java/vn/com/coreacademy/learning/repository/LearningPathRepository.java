@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
@@ -13,23 +14,32 @@ import org.springframework.stereotype.Repository;
 import vn.com.coreacademy.learning.constants.LearningCodes.AssignmentStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.CatalogStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.CourseStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathMemberState;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
 import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
 import vn.com.coreacademy.learning.constants.LearningCodes.ShareStatus;
+import vn.com.coreacademy.learning.entity.LearningPathMember;
 
-/** Đọc lộ trình học đã phát hành và các dữ kiện về từng khóa của một học viên; quy tắc nằm ở LearningPathService. */
+/** Đọc lộ trình học mà một học viên thấy và dữ kiện về từng khóa của người đó; quy tắc nằm ở LearningPathService. */
 @Repository
 @RequiredArgsConstructor
 public class LearningPathRepository {
+    /** Người đã rời nhóm hoặc bị thu hồi chỉ còn xem lộ trình để tham khảo, như người có mặt từ trước. */
+    public static final Set<String> OWN_STATES = Set.of(PathMemberState.ACTIVE, PathMemberState.COMPLETED);
+
     private final EntityManager entityManager;
 
-    public record PathRow(Long pathId, String name, String description, String audience) {
+    /** own: người này đang theo hoặc đã xong lộ trình của nhóm; completed: đã xong, lấy từ trạng thái thành viên. */
+    public record PathRow(Long pathId, String name, String description, String audience, boolean own,
+                          boolean completed) {
     }
 
-    public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays) {
+    /** openedAt, dueAt, completedAt chỉ có ở chặng đã mở trong lộ trình của chính người này. */
+    public record StageRow(Long stageId, Long pathId, String name, String description, Integer dueDays,
+                           Instant openedAt, Instant dueAt, Instant completedAt) {
     }
 
     /**
@@ -49,22 +59,51 @@ public class LearningPathRepository {
                             boolean optional) {
     }
 
-    public List<PathRow> published(Long orgId) {
-        return rows(entityManager.createNativeQuery("""
-            select path_id, name, description, audience
-            from learning_hub.learning_paths
-            where owner_org_id = :org and status = :published
-            order by name, path_id
-            """, PathRow.class).setParameter("org", orgId).setParameter("published", PathStatus.PUBLISHED));
+    /** Lúc mở, hạn và lúc xong của một chặng với một thành viên. */
+    public record OpenedStage(Long pathMemberId, Long stageId, Instant openedAt, Instant dueAt, Instant completedAt) {
     }
 
-    public List<StageRow> stages(Collection<Long> pathIds) {
+    public record RequiredCourse(Long stageId, Long courseId) {
+    }
+
+    /** Một người từng hoàn thành một khóa ở bất kỳ chu kỳ hoặc phiên bản nào. */
+    public record CompletedCourse(String userId, Long courseId) {
+    }
+
+    /** Lộ trình đang dùng của đơn vị, và lộ trình đã ngừng mà người này đang theo hoặc đã xong. */
+    public List<PathRow> visible(Long orgId, String userId) {
         return rows(entityManager.createNativeQuery("""
-            select stage_id, path_id, name, description, due_days
-            from learning_hub.learning_path_stages
-            where path_id in (:paths)
-            order by path_id, sort_no
-            """, StageRow.class).setParameter("paths", pathIds));
+            select p.path_id, p.name, p.description, p.audience, coalesce(m.state in (:own), false),
+                   coalesce(m.state = :completed, false)
+            from learning_hub.learning_paths p
+            left join learning_hub.learning_path_members m on m.path_id = p.path_id and m.user_id = :user
+            where p.owner_org_id = :org
+              and (p.status = :published or (p.status = :archived and m.state in (:own)))
+            order by p.name, p.path_id
+            """, PathRow.class)
+            .setParameter("org", orgId)
+            .setParameter("user", userId)
+            .setParameter("published", PathStatus.PUBLISHED)
+            .setParameter("archived", PathStatus.ARCHIVED)
+            .setParameter("completed", PathMemberState.COMPLETED)
+            .setParameter("own", OWN_STATES));
+    }
+
+    public List<StageRow> stages(Collection<Long> pathIds, String userId) {
+        return rows(entityManager.createNativeQuery("""
+            select st.stage_id, st.path_id, st.name, st.description, st.due_days, sp.opened_at, sp.due_at,
+                   sp.completed_at
+            from learning_hub.learning_path_stages st
+            left join learning_hub.learning_path_members m
+                on m.path_id = st.path_id and m.user_id = :user and m.state in (:own)
+            left join learning_hub.learning_path_stage_progress sp
+                on sp.path_member_id = m.path_member_id and sp.stage_id = st.stage_id
+            where st.path_id in (:paths)
+            order by st.path_id, st.sort_no
+            """, StageRow.class)
+            .setParameter("paths", pathIds)
+            .setParameter("user", userId)
+            .setParameter("own", OWN_STATES));
     }
 
     /**
@@ -136,6 +175,71 @@ public class LearningPathRepository {
             .setParameter("recipientActive", RecipientStatus.ACTIVE)
             .setParameter("shareActive", ShareStatus.ACTIVE)
             .setParameter("optional", Requirement.OPTIONAL));
+    }
+
+    public List<LearningPathMember> members(Collection<Long> pathIds, Collection<String> states) {
+        return entityManager.createQuery("""
+            select m
+            from LearningPathMember m
+            where m.pathId in :paths and m.state in :states
+            """, LearningPathMember.class)
+            .setParameter("paths", pathIds)
+            .setParameter("states", states)
+            .getResultList();
+    }
+
+    /** Các chặng theo thứ tự, không gắn với học viên nào nên các mốc thời gian đều null. */
+    public List<StageRow> stages(Collection<Long> pathIds) {
+        return rows(entityManager.createNativeQuery("""
+            select st.stage_id, st.path_id, st.name, st.description, st.due_days,
+                   cast(null as timestamptz), cast(null as timestamptz), cast(null as timestamptz)
+            from learning_hub.learning_path_stages st
+            where st.path_id in (:paths)
+            order by st.path_id, st.sort_no
+            """, StageRow.class).setParameter("paths", pathIds));
+    }
+
+    public List<OpenedStage> openedStages(Collection<Long> pathIds) {
+        return rows(entityManager.createNativeQuery("""
+            select sp.path_member_id, sp.stage_id, sp.opened_at, sp.due_at, sp.completed_at
+            from learning_hub.learning_path_stage_progress sp
+            join learning_hub.learning_path_members m on m.path_member_id = sp.path_member_id
+            where m.path_id in (:paths)
+            """, OpenedStage.class).setParameter("paths", pathIds));
+    }
+
+    public List<RequiredCourse> requiredCourses(Collection<Long> pathIds) {
+        return rows(entityManager.createNativeQuery("""
+            select pc.stage_id, pc.course_id
+            from learning_hub.learning_path_courses pc
+            where pc.path_id in (:paths) and pc.is_required
+            """, RequiredCourse.class).setParameter("paths", pathIds));
+    }
+
+    /** Khóa của lộ trình mà thành viên đã hoàn thành, cùng điều kiện với completedOnce của {@link #courses}. */
+    public List<CompletedCourse> completedCourses(Collection<Long> pathIds) {
+        return rows(entityManager.createNativeQuery("""
+            select distinct x.user_id, x.course_id
+            from learning_hub.learning_path_members m
+            join learning_hub.learning_path_courses pc on pc.path_id = m.path_id
+            join learning_hub.course_enrollments x on x.course_id = pc.course_id and x.user_id = m.user_id
+            where m.path_id in (:paths) and x.status = :completed
+            """, CompletedCourse.class)
+            .setParameter("paths", pathIds)
+            .setParameter("completed", ProgressStatus.COMPLETED));
+    }
+
+    /** Như {@link #completedCourses(Collection)} nhưng cho các khóa bất kỳ, kể cả khóa chưa nằm trong lộ trình. */
+    public List<CompletedCourse> completedCourses(Long pathId, Collection<Long> courseIds) {
+        return courseIds.isEmpty() ? List.of() : rows(entityManager.createNativeQuery("""
+            select distinct x.user_id, x.course_id
+            from learning_hub.learning_path_members m
+            join learning_hub.course_enrollments x on x.user_id = m.user_id
+            where m.path_id = :path and x.course_id in (:courses) and x.status = :completed
+            """, CompletedCourse.class)
+            .setParameter("path", pathId)
+            .setParameter("courses", courseIds)
+            .setParameter("completed", ProgressStatus.COMPLETED));
     }
 
     @SuppressWarnings("unchecked")

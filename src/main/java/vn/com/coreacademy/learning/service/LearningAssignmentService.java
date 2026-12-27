@@ -364,6 +364,7 @@ public class LearningAssignmentService {
         AssignmentRecipient recipient = repository.require(AssignmentRecipient.class, recipientId);
         CourseAssignment assignment = repository.require(CourseAssignment.class, recipient.getAssignmentId());
         requireAssignmentManager(actor, assignment);
+        requireManual(assignment);
         if (RecipientStatus.REVOKED.equals(recipient.getStatus())) {
             return mapper.view(recipient);
         }
@@ -384,6 +385,7 @@ public class LearningAssignmentService {
         lock.acquire();
         CourseAssignment assignment = repository.require(CourseAssignment.class, id);
         requireAssignmentManager(actor, assignment);
+        requireManual(assignment);
         requireActive(assignment);
         LearningContentService.version(assignment, request.expectedVersion());
         if (request.dueAt() != null && request.dueAt().isBefore(request.startAt())) {
@@ -425,6 +427,7 @@ public class LearningAssignmentService {
         lock.acquire();
         CourseAssignment assignment = repository.require(CourseAssignment.class, id);
         requireAssignmentManager(actor, assignment);
+        requireManual(assignment);
         requireActive(assignment);
         if (assignment.getDueAt() == null) {
             throw BusinessException.validation("dueAt", "REQUIRED", "Đợt giao không có hạn hoàn thành để nhắc học.");
@@ -468,6 +471,7 @@ public class LearningAssignmentService {
         lock.acquire();
         CourseAssignment assignment = repository.require(CourseAssignment.class, id);
         requireAssignmentManager(actor, assignment);
+        requireManual(assignment);
         if (AssignmentStatus.REVOKED.equals(assignment.getStatus())) {
             return assignmentDetail(assignment);
         }
@@ -566,6 +570,7 @@ public class LearningAssignmentService {
         AssignmentRecipient recipient = repository.require(AssignmentRecipient.class, recipientId);
         CourseAssignment source = repository.require(CourseAssignment.class, recipient.getAssignmentId());
         requireAssignmentManager(actor, source);
+        requireManual(source);
         CourseEnrollment current = repository.require(CourseEnrollment.class, recipient.getEnrollmentId());
         if (!source.getCourseId().equals(current.getCourseId()) || !recipient.getUserId().equals(current.getUserId())) {
             throw new BusinessException(LearningResponseCode.INVALID_REFERENCE);
@@ -575,9 +580,12 @@ public class LearningAssignmentService {
         CourseRevision target = course.getPublishedRevisionId() == null ? null
             : repository.require(CourseRevision.class, course.getPublishedRevisionId());
         var obligations = repository.enrollmentRecipients(current.getId());
+        boolean completed = ProgressStatus.COMPLETED.equals(current.getStatus());
         boolean ownsAll = obligations.stream().allMatch(r -> {
             var assignment = repository.require(CourseAssignment.class, r.getAssignmentId());
-            return access.canManage(actor, assignment.getAssigningOrgId(), null, assignment.getAssignedBy());
+            // Đổi lần học chưa hoàn thành sẽ thu hồi hoặc chuyển luôn nghĩa vụ của lộ trình gắn cùng lần học đó.
+            return (assignment.getPathId() == null || completed)
+                && access.canManage(actor, assignment.getAssigningOrgId(), null, assignment.getAssignedBy());
         });
         Long latest = repository.enrollmentHistory(course.getId(), current.getUserId()).stream()
             .filter(e -> !ProgressStatus.WITHDRAWN.equals(e.getStatus())).map(CourseEnrollment::getId)
@@ -658,8 +666,8 @@ public class LearningAssignmentService {
         return new LearningDetails.RevisionChangeResult(previous.getId(), next.getId(), assignmentId, target.getId());
     }
 
-    private CourseEnrollment enrollment(Course course, CourseRevision revision, Person person, String mode,
-                                        String origin, String actor) {
+    CourseEnrollment enrollment(Course course, CourseRevision revision, Person person, String mode, String origin,
+                                String actor) {
         var history = repository.enrollmentHistory(course.getId(), person.id());
         var open = history.stream().filter(e -> Set.of(ProgressStatus.NOT_STARTED,
             ProgressStatus.IN_PROGRESS).contains(e.getStatus()))
@@ -782,6 +790,14 @@ public class LearningAssignmentService {
         access.requireManage(actor, assignment.getAssigningOrgId(), null, assignment.getAssignedBy());
     }
 
+    /** Hạn và người nhận của đợt giao theo lộ trình là của từng người; sửa tại đây sẽ ghi đè hạn riêng của họ. */
+    private void requireManual(CourseAssignment assignment) {
+        if (assignment.getPathId() != null) {
+            throw BusinessException.validation("pathId", "MANAGED_BY_PATH",
+                "Lượt giao này do lộ trình tạo. Hãy thay đổi trong lộ trình.");
+        }
+    }
+
     private void requireActive(CourseAssignment assignment) {
         if (!AssignmentStatus.ACTIVE.equals(assignment.getStatus())) {
             throw new BusinessException(LearningResponseCode.CONFLICT);
@@ -789,7 +805,7 @@ public class LearningAssignmentService {
     }
 
     // Chỉ thu hồi nghĩa vụ này; không xóa enrollment khi còn nguồn giao khác hoặc tự đăng ký.
-    private void revokeRecipient(AssignmentRecipient recipient, String reason, String actor) {
+    void revokeRecipient(AssignmentRecipient recipient, String reason, String actor) {
         recipient.setStatus(RecipientStatus.REVOKED);
         recipient.setRevokedAt(Instant.now());
         recipient.setRevokeReason(reason);
@@ -823,7 +839,7 @@ public class LearningAssignmentService {
             completed, percent, overdue);
     }
 
-    private void requirePublished(Course course, CourseRevision revision) {
+    void requirePublished(Course course, CourseRevision revision) {
         if (!course.getId().equals(revision.getCourseId()) || !RevisionState.PUBLISHED.equals(revision.getState())
             || !CourseStatus.ACTIVE.equals(course.getLifecycleStatus())) {
             throw new BusinessException(LearningResponseCode.NOT_AVAILABLE);

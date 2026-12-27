@@ -4,7 +4,9 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -51,6 +53,12 @@ public class LearningIdentityService {
         var user = users.findById(id).filter(u -> u.getStatus() == UserStatus.ACTIVE)
             .orElseThrow(() -> new BusinessException(ResponseCode.RESOURCE_NOT_FOUND));
         return new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId());
+    }
+
+    /** Hồ sơ của một tài khoản ở bất kỳ trạng thái nào; dùng khi cần biết nơi làm việc chứ không phải quyền học. */
+    public Optional<Person> person(String id) {
+        return users.findById(id)
+            .map(user -> new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()));
     }
 
     /**
@@ -125,6 +133,27 @@ public class LearningIdentityService {
             .orElseThrow(() -> new BusinessException(ResponseCode.RESOURCE_NOT_FOUND));
         activeOrg(team.getOrgId());
         return new TeamInfo(team.getId(), team.getOrgId(), team.getName());
+    }
+
+    /** Nhóm đang hoạt động trong phạm vi đã tính cho người gọi, xếp theo đơn vị rồi tên nhóm. */
+    public List<TeamInfo> activeTeams(boolean all, Collection<Long> orgIds, Collection<Long> teamIds) {
+        var orgs = orgIds.isEmpty() ? Set.of(-1L) : orgIds;
+        var ids = teamIds.isEmpty() ? Set.of(-1L) : teamIds;
+        return teams.findActiveInScope(all, orgs, ids).stream()
+            .map(team -> new TeamInfo(team.getId(), team.getOrgId(), team.getName())).toList();
+    }
+
+    /** Những nhóm trong số này mà {@link #activeTeam} chấp nhận: nhóm, đơn vị và mọi cấp trên đều đang hoạt động. */
+    public Set<Long> operatingTeamIds(Collection<Long> teamIds) {
+        Map<Long, List<TeamInfo>> byOrg = activeTeams(false, Set.of(), teamIds).stream()
+            .collect(Collectors.groupingBy(TeamInfo::orgId));
+        return byOrg.entrySet().stream().filter(entry -> organizations.hasActiveAncestry(entry.getKey()))
+            .flatMap(entry -> entry.getValue().stream()).map(TeamInfo::id).collect(Collectors.toSet());
+    }
+
+    /** Mã của mọi tài khoản trong nhóm, kể cả tài khoản khóa, ngừng hoặc không phải học viên. */
+    public List<String> teamMemberIds(Long teamId) {
+        return users.findIdsByTeamId(teamId);
     }
 
     /** Lọc đủ điều kiện học tại query và trả tối đa 501 để bên gọi phát hiện vượt ngưỡng 500. */

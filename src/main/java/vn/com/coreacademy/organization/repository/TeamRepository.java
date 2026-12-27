@@ -24,6 +24,18 @@ public interface TeamRepository extends JpaRepository<Team, Long> {
         """)
     List<IdCount> countTeamsByOrgIds(@Param("ids") Collection<Long> ids);
 
+    /** Nhóm đang hoạt động trong đơn vị đang hoạt động: tất cả, hoặc thuộc các đơn vị hay đúng các nhóm đã cho. */
+    @Query("""
+        select t
+        from Team t
+        join t.organization o
+        where t.status = 'active' and o.status = 'active'
+            and (:all = true or t.orgId in :orgIds or t.id in :teamIds)
+        order by o.name, o.id, t.name, t.id
+        """)
+    List<Team> findActiveInScope(@Param("all") boolean all, @Param("orgIds") Collection<Long> orgIds,
+                                 @Param("teamIds") Collection<Long> teamIds);
+
     interface ExistingCode {
         Long getOrgId();
 

@@ -143,6 +143,7 @@ public class LearningRepository {
                 or exists (select 1 from learning_hub.assignment_targets where team_id = :id)
                 or exists (select 1 from learning_hub.assignment_recipients where team_id_snapshot = :id)
                 or exists (select 1 from learning_hub.course_enrollments where team_id_snapshot = :id)
+                or exists (select 1 from learning_hub.learning_paths where owner_team_id = :id)
             """).setParameter("id", teamId).getSingleResult());
     }
 
@@ -379,6 +380,40 @@ public class LearningRepository {
             where a.assignedBy = :actor
             and a.idempotencyKey = :key
             """, CourseAssignment.class, Map.of("actor", actor, "key", key));
+    }
+
+    /** Đợt giao của một lộ trình cho đúng khóa và phiên bản; unique index bảo đảm tối đa một dòng. */
+    public Optional<CourseAssignment> pathAssignment(Long pathId, Long courseId, Long revisionId) {
+        return query("""
+            select a
+            from CourseAssignment a
+            where a.pathId = :path
+            and a.courseId = :course
+            and a.revisionId = :revision
+            """, CourseAssignment.class, Map.of("path", pathId, "course", courseId, "revision", revisionId))
+            .stream().findFirst();
+    }
+
+    /** Nghĩa vụ còn hiệu lực mà một lộ trình đã tạo cho một người, qua mọi khóa và phiên bản. */
+    public List<AssignmentRecipient> activePathRecipients(Long pathId, String userId) {
+        return query("""
+            select r
+            from AssignmentRecipient r, CourseAssignment a
+            where r.assignmentId = a.id
+            and a.pathId = :path
+            and r.userId = :user
+            and r.status = :status
+            order by r.id
+            """, AssignmentRecipient.class, Map.of("path", pathId, "user", userId, "status", RecipientStatus.ACTIVE));
+    }
+
+    public Optional<AssignmentRecipient> recipient(Long assignmentId, String userId) {
+        return query("""
+            select r
+            from AssignmentRecipient r
+            where r.assignmentId = :id
+            and r.userId = :user
+            """, AssignmentRecipient.class, Map.of("id", assignmentId, "user", userId)).stream().findFirst();
     }
 
     public List<AssignmentTarget> targets(Long assignmentId) {
