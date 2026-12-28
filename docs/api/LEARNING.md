@@ -836,8 +836,18 @@ thích và nơi nhận còn tồn tại; đúng một đáp án đúng. Thiếu 
 `errors`, ví dụ `chapters[0].lessons[2].blocks[1].roleplay.decisions[0].options`: "Bài “Chuyển tiền”, khối “Chuyển tiền qua
 NAPAS”: quyết định ở bước 5 chưa có đáp án đúng." Bước kiểm tra trước khi xuất bản của trợ lý soạn khóa dùng cùng luật.
 
+Học viên đang học khóa chơi qua hai lời gọi, dưới bài và khối của phiên bản đang học (ngoài ra là `LEARNING-NOT_FOUND`;
+nguồn giao hoặc khóa không còn hiệu lực là `LEARNING-NOT_AVAILABLE` như khi mở bài):
+
+- `GET /api/v1/me/lessons/{lessonId}/blocks/{blockId}/roleplay`: `role`, `context` và `decisions` (`id`, `step`, `situation`,
+  `prompt`, `options` chỉ gồm `id`, `label`, `target`). Không có gì cho biết lựa chọn đúng.
+- `POST …/roleplay/answers` với `{ "decisionId": "d1", "optionId": "o1" }` → `{ "right", "consequence", "why", "finished" }` của
+  đúng lựa chọn đã gửi; chọn sai không nói lựa chọn nào đúng. `finished` là `true` khi mọi quyết định đã được giải trong
+  lần học này. Gửi lại an toàn: bảng `roleplay_answers` giữ lựa chọn đầu tiên của mỗi lần học, Kịch bản và quyết định.
+  Server không bắt buộc thứ tự quyết định.
+
 Bản nháp mới và bản sao khóa giữ nguyên Kịch bản, kể cả `key`. Schema: cột `lesson_blocks.roleplay_model` (jsonb), chạy
-`docs/sql/upgrade/2026-12-28-flow-roleplay.sql` **trước khi triển khai backend**.
+`docs/sql/upgrade/2026-12-28-flow-roleplay.sql` rồi `2026-12-28-roleplay-answers.sql` **trước khi triển khai backend**.
 
 ### Cho phép tua video (`allowSeeking`)
 
