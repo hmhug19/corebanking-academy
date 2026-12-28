@@ -89,6 +89,21 @@ class RoleplayPlayIT extends AssessmentIntegrationTest {
         return names;
     }
 
+    /** Tình huống đặt ở bước của Đối tượng khác vẫn xuất bản được và học viên đọc được nội dung. */
+    @Test
+    void aSituationOnAnotherObjectsStepReachesTheLearner() {
+        Map<String, Object> roleplay = roleplay(KEY);
+        Map<String, Object> first = RoleplayFixtures.at(roleplay, "decisions", 0);
+        first.put("step", "s2");
+        first.put("situation", RoleplayFixtures.map("title", "Ứng dụng gửi hai lần", "text", "Hai yêu cầu giống nhau."));
+        Place at = place(roleplays.published(roleplay, LEARNER));
+        JsonNode situation = api.ok(LEARNER, get(PLAY, at.lesson(), at.block())).path("decisions").get(0)
+            .path("situation");
+        assertThat(situation.path("title").asText()).isEqualTo("Ứng dụng gửi hai lần");
+        assertThat(situation.path("text").asText()).isEqualTo("Hai yêu cầu giống nhau.");
+        assertThat(answer(at, "d1", "d1b").path("right").asBoolean()).isTrue();
+    }
+
     @Test
     void anAnswerExplainsOnlyTheChosenOption() {
         Place at = place(roleplays.published(roleplay(KEY), LEARNER));
