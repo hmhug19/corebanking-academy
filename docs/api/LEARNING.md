@@ -851,6 +851,11 @@ nguồn giao hoặc khóa không còn hiệu lực là `LEARNING-NOT_AVAILABLE` 
   lần học này. Gửi lại an toàn: bảng `roleplay_answers` giữ lựa chọn đầu tiên của mỗi lần học, Kịch bản và quyết định.
   Server không bắt buộc thứ tự quyết định.
 
+Người có quyền sửa khóa xem kết quả ở `GET /api/v1/courses/{courseId}/roleplays/{key}/results` (người khác 403
+`CORE-ACCESS_DENIED`) → `{ "decisions": [{ "decisionId", "answered", "rightFirstPercent", "commonWrong": { "optionId",
+"people" } | null }] }`. Gộp mọi phiên bản của khóa, mỗi người tính một lần theo câu trả lời đầu tiên; quyết định chưa ai trả
+lời không có dòng. Không có tên hay mã học viên. `optionId` có thể đã bị xóa khỏi Kịch bản: giao diện ghi "Lựa chọn đã bỏ".
+
 Khối `flow` có Kịch bản đặt được `completionMode: "roleplay"` (mặc định vẫn là `manual`): câu trả lời giải xong quyết định
 cuối cùng đưa khối lên 100% rồi tính lại bài và khóa trong cùng transaction, nên client đọc lại enrollment khi nhận
 `finished: true`. Khối như vậy không nhận "đánh dấu hoàn thành": `COMPLETE` vẫn được ACK nhưng không làm khối xong. Mode này

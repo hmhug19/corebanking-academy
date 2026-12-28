@@ -1,12 +1,15 @@
 package vn.com.coreacademy.learning.repository;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import vn.com.coreacademy.learning.dto.RoleplayModel;
+import vn.com.coreacademy.learning.dto.RoleplayResults.DecisionResult;
+import vn.com.coreacademy.learning.dto.RoleplayResults.WrongChoice;
 import vn.com.coreacademy.learning.mapper.RoleplayModelJson;
 
 /** Kịch bản của một khối trong phiên bản đang học và câu trả lời của học viên. */
@@ -53,5 +56,36 @@ public class RoleplayAnswerRepository {
               and decision_id in (:decisions)
             """).param("enrollment", enrollmentId).param("key", key).param("decisions", decisionIds)
             .query(Integer.class).single();
+    }
+
+    /**
+     * Mỗi người chỉ tính câu trả lời sớm nhất cho mỗi quyết định, dù học lại nhiều lần hay qua nhiều phiên bản. Quyết
+     * định chưa ai trả lời không có dòng.
+     */
+    public List<DecisionResult> results(long courseId, String key) {
+        return jdbc.sql("""
+            with first_answers as (
+                select distinct on (user_id, decision_id) user_id, decision_id, first_option_id, first_right
+                from learning_hub.roleplay_answers
+                where course_id = :course and roleplay_key = :key
+                order by user_id, decision_id, first_answered_at, answer_id
+            ), common_wrong as (
+                select distinct on (decision_id) decision_id, first_option_id as option_id, count(*) as people
+                from first_answers
+                where not first_right
+                group by decision_id, first_option_id
+                order by decision_id, count(*) desc, first_option_id
+            )
+            select f.decision_id, count(*) as answered,
+                   round(100.0 * count(*) filter (where f.first_right) / count(*)) as right_first_percent,
+                   w.option_id, w.people
+            from first_answers f
+            left join common_wrong w on w.decision_id = f.decision_id
+            group by f.decision_id, w.option_id, w.people
+            order by f.decision_id
+            """).param("course", courseId).param("key", key)
+            .query((row, index) -> new DecisionResult(row.getString("decision_id"), row.getInt("answered"),
+                row.getInt("right_first_percent"), row.getString("option_id") == null ? null
+                    : new WrongChoice(row.getString("option_id"), row.getInt("people")))).list();
     }
 }
