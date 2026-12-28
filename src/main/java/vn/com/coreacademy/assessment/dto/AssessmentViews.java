@@ -4,7 +4,9 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.swagger.v3.oas.annotations.media.Schema;
+import vn.com.coreacademy.common.dto.PageResponse;
 
 /** Read model scalar; không trả entity. Đáp án đúng chỉ xuất hiện ở màn quản trị và phần xem lại sau khi nộp. */
 public final class AssessmentViews {
@@ -543,6 +545,20 @@ public final class AssessmentViews {
         Long timesCorrect,
         Long timesBlank,
         @Schema(description = "% trả lời sai, gồm cả bỏ trống.") BigDecimal wrongPercent) {
+    }
+
+    /** Câu hay sai của một khóa, cho người quản lý khóa; không có đáp án và không có tên người trả lời. */
+    public record CourseQuestionStats(
+        @Schema(description = "Câu có ít lượt trả lời hơn số này không được liệt kê.") int minAnswers,
+        List<ReportQuizOption> quizzes,
+        PageResponse<CourseQuestionRow> questions) {
+    }
+
+    public record CourseQuestionRow(
+        @JsonUnwrapped QuestionStatRow stat,
+        @Schema(description = "false khi câu đã bị xóa khỏi ngân hàng: chỉ còn bản chụp trong lượt thi.") boolean inBank,
+        @Schema(description = "Chương trình sở hữu ngân hàng của câu; null khi không còn hoặc câu thuộc khóa cũ.")
+        Long bankProgramId) {
     }
 
     public record MyCompetency(

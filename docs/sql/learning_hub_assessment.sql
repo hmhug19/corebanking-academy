@@ -253,6 +253,7 @@ CREATE UNIQUE INDEX ux_asm_quiz_attempts_no ON learning_hub.quiz_attempts (quiz_
 CREATE UNIQUE INDEX ux_asm_quiz_attempts_running ON learning_hub.quiz_attempts (quiz_id, user_id, enrollment_id) WHERE status = 'IN_PROGRESS';
 CREATE INDEX ix_asm_quiz_attempts_expire ON learning_hub.quiz_attempts (deadline_at) WHERE status = 'IN_PROGRESS';
 CREATE INDEX ix_asm_quiz_attempts_report ON learning_hub.quiz_attempts (quiz_id, status, submitted_at);
+CREATE INDEX ix_asm_quiz_attempts_enrollment ON learning_hub.quiz_attempts (enrollment_id);
 CREATE INDEX ix_asm_quiz_attempts_org ON learning_hub.quiz_attempts (org_id, submitted_at);
 CREATE UNIQUE INDEX ux_asm_attempt_questions_order ON learning_hub.attempt_questions (attempt_id, display_order);
 CREATE UNIQUE INDEX ux_asm_attempt_questions_question ON learning_hub.attempt_questions (attempt_id, question_id);
