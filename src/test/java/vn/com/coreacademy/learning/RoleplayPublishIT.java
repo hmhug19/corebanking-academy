@@ -84,6 +84,21 @@ class RoleplayPublishIT extends AssessmentIntegrationTest {
         roleplays.publish(draft);
     }
 
+    /** Bắt hoàn thành Nhập vai mà không có Kịch bản thì học viên không bao giờ học xong khối. */
+    @Test
+    void aBlockThatRequiresTheRunNeedsAScenario() {
+        Map<String, Object> block = block(null);
+        block.put("completionMode", "roleplay");
+        Draft draft = roleplays.draft();
+        roleplays.save(draft, block);
+        assertThat(assistantCheck.blockers(draft.revisionId)).containsExactly(SCENARIO_LABEL);
+
+        JsonNode error = roleplays.refusedPublish(draft).path("errors").get(0);
+        assertThat(error.path("field").asText()).isEqualTo(BLOCK + "roleplay");
+        assertThat(error.path("message").asText())
+            .isEqualTo(NAMED + "cần hoàn thành nhập vai nhưng chưa có Kịch bản.");
+    }
+
     @Test
     void theVaiAndTheContextAreRequired() {
         refused(r -> r.put("role", null), "roleplay.role", "chưa chọn Vai cho Nhập vai.");

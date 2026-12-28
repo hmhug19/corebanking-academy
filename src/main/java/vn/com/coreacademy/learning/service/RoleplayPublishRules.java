@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import vn.com.coreacademy.common.dto.FieldViolation;
+import vn.com.coreacademy.learning.constants.LearningCodes.CompletionMode;
 import vn.com.coreacademy.learning.dto.FlowModel;
 import vn.com.coreacademy.learning.dto.FlowModel.FlowObject;
 import vn.com.coreacademy.learning.dto.FlowModel.FlowStep;
@@ -39,8 +40,15 @@ public final class RoleplayPublishRules {
         }
     }
 
-    /** Mọi lỗi cùng lúc, đường dẫn bắt đầu bằng {@code roleplay}; khối chỉ để xem thì không có lỗi. */
-    public static List<FieldViolation> problems(FlowModel flow, RoleplayModel roleplay) {
+    /**
+     * Mọi lỗi cùng lúc, đường dẫn bắt đầu bằng {@code roleplay}; khối chỉ để xem thì không có lỗi. Khối bắt hoàn thành
+     * Nhập vai mà không có Kịch bản thì học viên không có cách nào học xong.
+     */
+    public static List<FieldViolation> problems(String completionMode, FlowModel flow, RoleplayModel roleplay) {
+        if (roleplay == null && CompletionMode.ROLEPLAY.equals(completionMode)) {
+            return List.of(new FieldViolation("roleplay", REQUIRED,
+                "cần hoàn thành nhập vai nhưng chưa có Kịch bản."));
+        }
         if (flow == null || roleplay == null) {
             return List.of();
         }

@@ -175,7 +175,10 @@ public final class LearningCodes {
         public static final String VIDEO_COVERAGE = "video_coverage";
         public static final String PDF_END = "pdf_end";
         public static final String OPEN = "open";
-        public static final String PATTERN = MANUAL + "|" + VIDEO_COVERAGE + "|" + PDF_END + "|" + OPEN;
+        /** Chỉ cho khối flow có Kịch bản: xong khi học viên giải hết quyết định, không nhận "đánh dấu hoàn thành". */
+        public static final String ROLEPLAY = "roleplay";
+        public static final String PATTERN =
+            MANUAL + "|" + VIDEO_COVERAGE + "|" + PDF_END + "|" + OPEN + "|" + ROLEPLAY;
 
         private CompletionMode() {
         }

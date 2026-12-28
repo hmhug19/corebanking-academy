@@ -846,6 +846,12 @@ nguồn giao hoặc khóa không còn hiệu lực là `LEARNING-NOT_AVAILABLE` 
   lần học này. Gửi lại an toàn: bảng `roleplay_answers` giữ lựa chọn đầu tiên của mỗi lần học, Kịch bản và quyết định.
   Server không bắt buộc thứ tự quyết định.
 
+Khối `flow` có Kịch bản đặt được `completionMode: "roleplay"` (mặc định vẫn là `manual`): câu trả lời giải xong quyết định
+cuối cùng đưa khối lên 100% rồi tính lại bài và khóa trong cùng transaction, nên client đọc lại enrollment khi nhận
+`finished: true`. Khối như vậy không nhận "đánh dấu hoàn thành": `COMPLETE` vẫn được ACK nhưng không làm khối xong. Mode này
+trên loại khối khác bị từ chối khi lưu; đặt mode mà không có Kịch bản thì bị từ chối khi xuất bản. Giá trị mới không cần
+script SQL.
+
 Bản nháp mới và bản sao khóa giữ nguyên Kịch bản, kể cả `key`. Schema: cột `lesson_blocks.roleplay_model` (jsonb), chạy
 `docs/sql/upgrade/2026-12-28-flow-roleplay.sql` rồi `2026-12-28-roleplay-answers.sql` **trước khi triển khai backend**.
 

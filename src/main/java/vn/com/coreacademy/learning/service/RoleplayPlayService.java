@@ -29,6 +29,7 @@ public class RoleplayPlayService {
     private final LessonAnchors lessons;
     private final LearningAssessmentAccess access;
     private final RoleplayAnswerRepository answers;
+    private final LearningProgressService progress;
 
     /** Người chơi cùng Kịch bản của khối trong phiên bản họ đang học. */
     private record Session(StudyingLearner learner, long courseId, RoleplayModel roleplay) {
@@ -43,6 +44,8 @@ public class RoleplayPlayService {
 
     @Transactional
     public AnswerView answer(long lessonId, long blockId, AnswerInput input) {
+        // Khóa trước khi đọc: hai câu cuối gửi cùng lúc phải thấy nhau, nếu không khối không bao giờ xong.
+        access.lockEnrollmentMutation();
         Session session = session(lessonId, blockId);
         RoleplayModel roleplay = session.roleplay();
         Decision decision = roleplay.decisions().stream().filter(d -> d.id().equals(input.decisionId())).findFirst()
@@ -57,6 +60,9 @@ public class RoleplayPlayService {
             session.courseId(), option.id(), option.right()));
         List<String> ids = roleplay.decisions().stream().map(Decision::id).toList();
         boolean finished = answers.solved(enrollmentId, roleplay.key(), ids) == ids.size();
+        if (finished) {
+            progress.completeRoleplayBlock(session.learner().userId(), enrollmentId, blockId);
+        }
 
         return new AnswerView(option.right(), option.consequence(), option.why(), finished);
     }

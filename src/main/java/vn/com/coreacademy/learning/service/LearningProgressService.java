@@ -480,6 +480,42 @@ public class LearningProgressService {
         return true;
     }
 
+    /**
+     * Học viên đã giải hết quyết định: khối đặt cách hoàn thành Nhập vai lên 100%, rồi tính lại bài và khóa trong cùng
+     * transaction. Khối đặt cách khác giữ nguyên. Bên gọi giữ khóa ghi và đã kiểm tra khối thuộc lần học này.
+     */
+    @Transactional
+    public void completeRoleplayBlock(String userId, Long enrollmentId, Long blockId) {
+        LessonBlock block = repository.require(LessonBlock.class, blockId);
+        if (!CompletionMode.ROLEPLAY.equals(block.getCompletionMode())) {
+            return;
+        }
+        Instant now = Instant.now();
+        BlockProgress progress = repository.blockProgress(enrollmentId).stream()
+            .filter(p -> p.getBlockId().equals(blockId)).findFirst().orElseGet(BlockProgress::new);
+        if (ProgressStatus.COMPLETED.equals(progress.getStatus())) {
+            return;
+        }
+        progress.setEnrollmentId(enrollmentId);
+        progress.setBlockId(blockId);
+        progress.setStatus(ProgressStatus.COMPLETED);
+        progress.setProgressPercent(HUNDRED);
+        progress.setCompletedAt(now);
+        progress.setLastAccessAt(now);
+        if (progress.getStartedAt() == null) {
+            progress.setStartedAt(now);
+        }
+        if (progress.getLastEventSequence() == null) {
+            progress.setLastEventSequence(0L);
+        }
+        repository.save(progress, userId);
+        repository.flush();
+
+        CourseEnrollment enrollment = repository.require(CourseEnrollment.class, enrollmentId);
+        updateLesson(enrollment, repository.require(CourseLesson.class, block.getLessonId()), now, userId);
+        updateEnrollment(enrollment, block.getLessonId(), blockId, now, userId);
+    }
+
     /** Đồng bộ từ runtime đã xác thực trên đúng lần học; điểm không được dùng thay trạng thái hoàn thành. */
     @Transactional
     public void synchronizeScorm(String userId, CourseEnrollment enrollment, CourseLesson lesson, boolean complete) {

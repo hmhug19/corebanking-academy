@@ -729,7 +729,8 @@ public class CourseDraftingRepository {
                                   THEN jsonb_array_length(b.flow_model -> 'steps') ELSE 0 END
                         ELSE (SELECT count(*) FROM learning_hub.process_steps s WHERE s.block_id = b.block_id) END,
                    (SELECT count(*) FROM learning_hub.block_assets a WHERE a.block_id = b.block_id),
-                   CASE WHEN b.roleplay_model IS NOT NULL THEN b.flow_model::text END, b.roleplay_model::text
+                   CASE WHEN b.roleplay_model IS NOT NULL THEN b.flow_model::text END, b.roleplay_model::text,
+                   b.completion_mode
               FROM learning_hub.lesson_blocks b
               JOIN learning_hub.course_lessons l ON l.lesson_id = b.lesson_id
               JOIN learning_hub.course_chapters c ON c.chapter_id = l.chapter_id
@@ -738,7 +739,7 @@ public class CourseDraftingRepository {
             """, Map.of("revision", revisionId, "flowType", BlockType.FLOW), (RowCallbackHandler) rs -> blocks
             .computeIfAbsent(rs.getLong(1), id -> new ArrayList<>())
             .add(new BlockSnapshot(rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5),
-                !RoleplayPublishRules.problems(FlowModelJson.parse(rs.getString(6)),
+                !RoleplayPublishRules.problems(rs.getString(8), FlowModelJson.parse(rs.getString(6)),
                     RoleplayModelJson.parse(rs.getString(7))).isEmpty())));
         List<LessonSnapshot> lessons = jdbc.query("""
             SELECT l.lesson_id, l.lesson_type, l.quiz_id, l.scorm_package_id

@@ -679,6 +679,7 @@ public class LearningContentService {
         }
         if ((CompletionMode.VIDEO_COVERAGE.equals(block.completionMode()) && !BlockType.VIDEO.equals(block.blockType()))
             || (CompletionMode.PDF_END.equals(block.completionMode()) && !BlockType.PDF.equals(block.blockType()))
+            || (CompletionMode.ROLEPLAY.equals(block.completionMode()) && !BlockType.FLOW.equals(block.blockType()))
             || (!BlockType.PROCESS.equals(block.blockType()) && !block.steps().isEmpty())
             || (BlockType.VIDEO.equals(block.blockType())
                 && !CompletionMode.VIDEO_COVERAGE.equals(block.completionMode()))) {
@@ -901,7 +902,7 @@ public class LearningContentService {
         String title = block.title() == null || block.title().isBlank() ? "Mô phỏng luồng" : block.title();
         String named = "Bài “" + lesson + "”, khối “" + title + "”: ";
 
-        return RoleplayPublishRules.problems(block.flow(), block.roleplay()).stream()
+        return RoleplayPublishRules.problems(block.completionMode(), block.flow(), block.roleplay()).stream()
             .map(problem -> new FieldViolation(path + problem.field(), problem.code(), named + problem.message()))
             .toList();
     }
