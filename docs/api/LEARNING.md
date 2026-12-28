@@ -804,6 +804,35 @@ nháp mới và bản sao khóa giữ nguyên tài liệu. Khi index, văn bản
 `n. tiêu đề (từ → tới | tự xử lý): mô tả`. Trợ lý không tạo khối `flow`. Schema: cột `lesson_blocks.flow_model` (jsonb),
 chạy `docs/sql/upgrade/2026-11-30-flow-model.sql` **trước khi triển khai backend**.
 
+### Nhập vai (Kịch bản của khối `flow`)
+
+Khối `flow` có thể kèm một **Kịch bản** để học viên nhập vai một Đối tượng và tự quyết định. Kịch bản đi trong lưu cây khóa ở
+trường `roleplay` của khối và chứa **đáp án**, nên chỉ có ở cây khóa của người soạn (`GET /api/v1/courses/{courseId}` và các
+lời gọi trả cây nháp). Mọi response cho học viên có `roleplay: null` và cờ `hasRoleplay`; văn bản index và văn bản trợ lý đọc
+cũng không có Kịch bản. Khối không có Kịch bản trả `hasRoleplay: false`.
+
+```json
+{ "version": 1, "key": "3f0c…", "role": "core", "context": "Khách chuyển 50 triệu…",
+  "decisions": [{ "id": "d1", "step": "s4",
+    "situation": { "title": "NAPAS không phản hồi", "text": "Hết thời gian chờ…" },
+    "prompt": "Bạn làm gì tiếp?",
+    "options": [{ "id": "o1", "label": "Gửi lại lệnh", "target": "napas", "right": false,
+                  "consequence": "Tiền chuyển hai lần.", "why": "Hết thời gian chờ không có nghĩa là thất bại." }] }] }
+```
+
+Quy tắc khi lưu nháp (vi phạm là `CORE-VALIDATION_FAILED`, ví dụ `roleplay.decisions[0].options[1].label`):
+
+- Chỉ khối `flow` có `roleplay`; bỏ trống hoặc `null` là khối chỉ để xem.
+- `key`: 8-40 ký tự `[a-z0-9-]`, trình soạn sinh một lần và giữ nguyên; không trùng trong một khóa. Mã khối đổi sau mỗi lần
+  lưu nên kết quả và XP nhận diện Kịch bản bằng mã khóa học cùng `key`.
+- Tối đa 30 quyết định, mỗi bước chuyển tối đa một; mỗi quyết định tối đa 5 lựa chọn và một đáp án đúng.
+- `context`, `consequence`, `why`, `situation.text` tối đa 1000 ký tự; `prompt` 300; `label` 200; `situation.title` 120.
+- `target` là Đối tượng nhận việc, `null` là Vai tự xử lý.
+- Kịch bản viết dở (thiếu chữ, chưa chọn Vai, chưa có đáp án, trỏ tới bước đã xóa) vẫn lưu nháp được.
+
+Bản nháp mới và bản sao khóa giữ nguyên Kịch bản, kể cả `key`. Schema: cột `lesson_blocks.roleplay_model` (jsonb), chạy
+`docs/sql/upgrade/2026-12-28-flow-roleplay.sql` **trước khi triển khai backend**.
+
 ### Cho phép tua video (`allowSeeking`)
 
 Khối `video` có cờ `allowSeeking` (boolean, mặc định `false`): khi `true`, trình phát cho người học tua tự do tới/lùi.

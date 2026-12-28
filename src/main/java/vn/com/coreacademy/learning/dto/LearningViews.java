@@ -184,9 +184,20 @@ public final class LearningViews {
         List<TranscriptLineView> transcript,
         Boolean allowSeeking,
         FlowModel flow,
+        @Schema(description = "Khối flow có Kịch bản Nhập vai hay không.") boolean hasRoleplay,
+        @Schema(description = "Kịch bản kèm đáp án; chỉ có ở cây khóa của người soạn, luôn null với học viên.",
+            nullable = true) RoleplayModel roleplay,
         Long rowVersion,
         Instant createTime,
         Instant updateTime) {
+
+        /** Static vì MapStruct coi method một tham số trả về cùng kiểu là setter của record. */
+        public static LessonBlockView authored(LessonBlockView v, RoleplayModel roleplay) {
+            return new LessonBlockView(v.id, v.lessonId, v.blockType, v.title, v.body, v.bodyFormat, v.completionMode,
+                v.completionThreshold, v.isRequired, v.sortNo, v.sourceBlockId, v.mediaAssetId, v.videoChapters,
+                v.transcript, v.allowSeeking, v.flow, v.hasRoleplay, roleplay, v.rowVersion, v.createTime,
+                v.updateTime);
+        }
     }
 
     public record VideoChapterView(BigDecimal startSeconds, String title) {

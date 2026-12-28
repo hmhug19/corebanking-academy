@@ -224,14 +224,17 @@ public final class LearningRequests {
         boolean allowSeeking,
         @Schema(description = "Chỉ khối flow (Mô phỏng luồng): đối tượng và bước chuyển; null với loại khác.",
             nullable = true)
-        FlowModel flow) {
+        FlowModel flow,
+        @Schema(description = "Chỉ khối flow: Kịch bản Nhập vai, gồm cả đáp án; null khi khối chỉ để xem.",
+            nullable = true)
+        RoleplayModel roleplay) {
 
         public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
                           BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,
                           List<StepInput> steps, List<VideoChapterInput> videoChapters,
                           List<TranscriptLineInput> transcript, boolean allowSeeking) {
             this(blockType, title, body, bodyFormat, completionMode, completionThreshold, isRequired, assets, steps,
-                videoChapters, transcript, allowSeeking, null);
+                videoChapters, transcript, allowSeeking, null, null);
         }
     }
 
