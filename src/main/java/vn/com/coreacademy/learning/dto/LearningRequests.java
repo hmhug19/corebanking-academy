@@ -326,6 +326,10 @@ public final class LearningRequests {
         @Min(1) Integer pdfPage) {
     }
 
-    public record LearnerPreferencesRequest(@NotNull Boolean showOnLeaderboard) {
+    /** Trường vắng giữ nguyên giá trị đang có; phải có ít nhất một trường. */
+    public record LearnerPreferencesRequest(
+        @Schema(description = "Hiện tên trên bảng xếp hạng của người khác.") Boolean showOnLeaderboard,
+        @Schema(description = "Nhận email nhắc hạn tự động; chỉ gửi khi máy chủ bật email nhắc học.")
+        Boolean emailReminders) {
     }
 }

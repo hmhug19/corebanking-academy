@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.dto.LearningFeedbackViews.RatingSummary;
 
@@ -45,14 +46,27 @@ public final class LearningDetails {
                                     long people, long completed, int progressPercent, long overdue) {
     }
 
-    /** Số học viên vừa được tạo nhắc học thủ công. */
-    public record RemindResult(int reminded) {
+    /** Số học viên vừa được tạo nhắc học thủ công; hai số về email null khi hệ thống chưa bật email nhắc học. */
+    public record RemindResult(
+        @Schema(description = "Số người vừa được nhắc trong ứng dụng.") int reminded,
+        @Schema(description = "Trong đó, số người dự kiến nhận thêm email.") Integer emailExpected,
+        @Schema(description = "Trong đó, số người chưa có email hợp lệ.") Integer withoutEmail) {
+    }
+
+    /** Email nhắc học của một lượt giao; mỗi người nhận còn hiệu lực thuộc nhiều nhất một nhóm. */
+    public record EmailSummary(
+        @Schema(description = "Số người đã được gửi ít nhất một email.") int emailed,
+        @Schema(description = "Số người chưa có email hợp lệ.") int withoutEmail,
+        @Schema(description = "Số người có địa chỉ ngoài danh sách được phép nhận.") int notAllowed,
+        @Schema(description = "Số người chưa nhận được email nào vì gửi lỗi.") int failed) {
     }
 
     public record AssignmentDetail(LearningViews.CourseAssignmentView assignment,
                                      List<LearningViews.AssignmentTargetView> targets,
                                      List<LearningViews.AssignmentRecipientView> recipients,
-                                     List<LearningViews.RecipientTargetSourceView> sources) {
+                                     List<LearningViews.RecipientTargetSourceView> sources,
+                                     @Schema(description = "Chỉ có khi xem đợt giao và hệ thống đã bật email nhắc học.")
+                                     EmailSummary emailSummary) {
     }
 
     public record RevisionChangePreview(Long enrollmentId, Long expectedVersion, Long currentRevisionId,

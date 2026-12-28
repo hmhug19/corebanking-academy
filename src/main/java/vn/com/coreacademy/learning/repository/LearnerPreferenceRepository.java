@@ -9,7 +9,7 @@ import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 
-/** Tùy chọn của học viên về gamification: hiện chỉ có ẩn tên khỏi bảng xếp hạng. Dùng SQL thuần. */
+/** Tùy chọn của học viên: ẩn tên khỏi bảng xếp hạng và tắt email nhắc hạn tự động. Dùng SQL thuần. */
 @Repository
 @RequiredArgsConstructor
 public class LearnerPreferenceRepository {
@@ -42,5 +42,21 @@ public class LearnerPreferenceRepository {
             on conflict (user_id) do update
                 set leaderboard_hidden = excluded.leaderboard_hidden, update_time = now()
             """).setParameter("userId", userId).setParameter("hidden", hidden).executeUpdate();
+    }
+
+    public boolean isReminderEmailOff(String userId) {
+        return !entityManager.createNativeQuery("""
+            select user_id from learning_hub.learner_preferences where reminder_email_off and user_id = :userId
+            """).setParameter("userId", userId).getResultList().isEmpty();
+    }
+
+    /** Ghi tùy chọn tắt email nhắc hạn của một người; không đổi tùy chọn ẩn tên. */
+    public void setReminderEmailOff(String userId, boolean off) {
+        entityManager.createNativeQuery("""
+            insert into learning_hub.learner_preferences (user_id, reminder_email_off, update_time)
+            values (:userId, :off, now())
+            on conflict (user_id) do update
+                set reminder_email_off = excluded.reminder_email_off, update_time = now()
+            """).setParameter("userId", userId).setParameter("off", off).executeUpdate();
     }
 }

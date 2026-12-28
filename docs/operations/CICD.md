@@ -20,6 +20,9 @@ root-owned trên server. Dùng player `https://chanacademy.io.vn:8020`, LMS `htt
 Nginx dùng HTTPS 8020 công khai, upstream player HTTP 8020 nội bộ. Cấu hình Nginx và port mapping xem
 [Triển khai SCORM](DEPLOY_UBUNTU.md#scorm-12). Sau thay environment phải recreate BE; `restart` không nạp biến mới.
 
+Email nhắc học cũng cần cập nhật file Compose đó để truyền các biến `EMAIL_*`, `MAIL_*` và `APP_WEB_BASE_URL`; thiếu thì
+tính năng chỉ đơn giản là tắt. Xem [EMAIL_REMINDERS.md](EMAIL_REMINDERS.md).
+
 Kiểm tra riêng ba biến không chứa secret, không dump toàn bộ environment:
 
 ```bash

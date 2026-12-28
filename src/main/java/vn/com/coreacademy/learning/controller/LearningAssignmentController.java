@@ -78,6 +78,8 @@ public class LearningAssignmentController {
             Tạo nhắc học trong ứng dụng cho người nhận còn hiệu lực chưa hoàn thành; trả số người được nhắc.
             - Mỗi người được nhắc thủ công tối đa một lần mỗi ngày (Asia/Ho_Chi_Minh) cho một đợt.
             - Đợt không có hạn hoàn thành trả lỗi validation trên dueAt.
+            - Khi hệ thống bật email nhắc học, người được nhắc còn nhận email trong giờ làm việc; emailExpected và
+              withoutEmail cho biết bao nhiêu người dự kiến nhận và bao nhiêu người chưa có email. Khi tắt cả hai là null.
             """
     )
     public BaseResponse<LearningDetails.RemindResult> remind(@PathVariable @Positive Long assignmentId) {
@@ -106,6 +108,8 @@ public class LearningAssignmentController {
         summary = "Xem đợt giao và người nhận",
         description = """
             Chỉ quản lý đơn vị giao được xem danh sách người nhận và các nguồn target.
+            - emailSummary: số người nhận còn hiệu lực đã được gửi email, chưa có email, có địa chỉ ngoài danh sách được
+              phép và gửi lỗi; mỗi người đếm một lần. null khi hệ thống chưa bật email nhắc học.
             """
     )
     public BaseResponse<LearningDetails.AssignmentDetail> get(@PathVariable @Positive Long assignmentId) {

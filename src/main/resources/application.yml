@@ -60,6 +60,10 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    mail:
+      # A mail server that is down must not make the deployment health check fail and roll the backend back.
+      enabled: false
 app:
   storage:
     temp-dir: ${UPLOAD_TEMP_DIR:${java.io.tmpdir}}
@@ -90,6 +94,28 @@ app:
       # Weights of the learning leaderboard; override with APP_LEARNING_POINTS_LESSON and so on.
       lesson: 5
       quiz-pass: 30
+  email-reminder:
+    # Learning reminder emails. Off by default; docs/operations/EMAIL_REMINDERS.md tells how to turn them on.
+    enabled: ${EMAIL_REMINDER_ENABLED:false}
+    poll-interval: ${EMAIL_REMINDER_POLL:60s}
+    # The web app the links of an email open.
+    web-base-url: ${APP_WEB_BASE_URL:${SCORM_LMS_ORIGIN:http://localhost:4200}}
+    # Comma separated. An address must be in one of the two lists; with both empty nobody receives anything.
+    allowed-addresses: ${EMAIL_ALLOWED_ADDRESSES:}
+    allowed-domains: ${EMAIL_ALLOWED_DOMAINS:}
+    # Trial mode: with an address here every email goes to it, marked [THỬ], and none to a learner.
+    redirect-to: ${EMAIL_REDIRECT_TO:}
+    # Emails in any 24 hours, shared by all instances. Keep it under the quota of the mail account.
+    daily-limit: ${EMAIL_DAILY_LIMIT:400}
+    smtp:
+      host: ${MAIL_HOST:}
+      port: ${MAIL_PORT:587}
+      # starttls (required, never downgraded), ssl, or none for a fake server on a development machine.
+      security: ${MAIL_SECURITY:starttls}
+      username: ${MAIL_USERNAME:}
+      password: ${MAIL_PASSWORD:}
+      from: ${MAIL_FROM:}
+      from-name: ${MAIL_FROM_NAME:CHAN Academy}
   knowledge:
     storage-dir: ${KNOWLEDGE_STORAGE_DIR:./data/knowledge}
     max-file-size: ${KNOWLEDGE_MAX_FILE_SIZE:20MB}

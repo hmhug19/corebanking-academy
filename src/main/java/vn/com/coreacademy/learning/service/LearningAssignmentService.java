@@ -40,6 +40,7 @@ import vn.com.coreacademy.learning.constants.LearningCodes.GroupStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.ReminderChannel;
+import vn.com.coreacademy.learning.constants.LearningCodes.ReminderKey;
 import vn.com.coreacademy.learning.constants.LearningCodes.ReminderStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
 import vn.com.coreacademy.learning.constants.LearningCodes.RevisionChangeMode;
@@ -50,6 +51,7 @@ import vn.com.coreacademy.learning.constants.LearningLimits;
 import vn.com.coreacademy.learning.dto.LearningDetails;
 import vn.com.coreacademy.learning.dto.LearningRequests;
 import vn.com.coreacademy.learning.dto.LearningViews;
+import vn.com.coreacademy.learning.email.EmailReminderReport;
 import vn.com.coreacademy.learning.entity.AssignmentRecipient;
 import vn.com.coreacademy.learning.entity.AssignmentTarget;
 import vn.com.coreacademy.learning.entity.Course;
@@ -82,6 +84,7 @@ public class LearningAssignmentService {
     private final LearningContentService content;
     private final LearningMapper mapper;
     private final IdentityAuditService audit;
+    private final EmailReminderReport emailReport;
     private final ObjectMapper json;
 
     public PageResponse<LearningViews.LearningGroupView> groups(Long orgId, int page, int size) {
@@ -256,7 +259,7 @@ public class LearningAssignmentService {
     public LearningDetails.AssignmentDetail get(Long id) {
         CourseAssignment value = repository.require(CourseAssignment.class, id);
         requireAssignmentManager(access.actor(), value);
-        return assignmentDetail(value);
+        return assignmentDetail(value, emailReport.summary(id));
     }
 
     /** Resolve snapshot, loại trùng và gắn enrollment trong một transaction toàn bộ thành công hoặc rollback. */
@@ -437,7 +440,7 @@ public class LearningAssignmentService {
         LocalDate day = LearningActivityService.localDate(now);
         Map<String, AssignmentRecipient> pending = new LinkedHashMap<>();
         for (AssignmentRecipient recipient : repository.unfinishedRecipients(id)) {
-            pending.put("manual:recipient:" + recipient.getId() + ":" + day, recipient);
+            pending.put(ReminderKey.MANUAL_PREFIX + recipient.getId() + ":" + day, recipient);
         }
         if (!pending.isEmpty()) {
             repository.existingReminderKeys(pending.keySet()).forEach(pending::remove);
@@ -458,7 +461,7 @@ public class LearningAssignmentService {
         audit.record(actor.person().id(), AuditAction.ASSIGNMENT_REMINDED, "course_assignment", id.toString(),
             assignment.getAssigningOrgId(), Map.of("recipientCount", pending.size()));
         repository.flush();
-        return new LearningDetails.RemindResult(pending.size());
+        return emailReport.reminded(pending.values().stream().map(AssignmentRecipient::getUserId).toList());
     }
 
     /**
@@ -866,11 +869,17 @@ public class LearningAssignmentService {
             .map(mapper::view).toList());
     }
 
+    /** Kết quả của thao tác ghi không kèm số liệu email: đọc bảng của email không được làm hỏng việc giao học. */
     private LearningDetails.AssignmentDetail assignmentDetail(CourseAssignment assignment) {
+        return assignmentDetail(assignment, null);
+    }
+
+    private LearningDetails.AssignmentDetail assignmentDetail(CourseAssignment assignment,
+                                                              LearningDetails.EmailSummary emailSummary) {
         return new LearningDetails.AssignmentDetail(mapper.view(assignment),
             repository.targets(assignment.getId()).stream().map(mapper::view).toList(),
             repository.recipients(assignment.getId()).stream().map(mapper::view).toList(),
-            repository.sources(assignment.getId()).stream().map(mapper::view).toList());
+            repository.sources(assignment.getId()).stream().map(mapper::view).toList(), emailSummary);
     }
 
     private String hash(LearningRequests.AssignmentRequest request) {

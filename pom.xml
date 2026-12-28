@@ -26,6 +26,7 @@
         <!-- Spring AI 1.1.x is the line built on Spring Boot 3.5 / Java 17 (1.1.8 builds against Boot 3.5.15);
              2.x needs Boot 4. Only its MCP server is used: /api/v1/mcp for the Trợ lý ngoài (ADR 0004). -->
         <spring-ai.version>1.1.8</spring-ai.version>
+        <greenmail.version>2.1.19</greenmail.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -134,6 +135,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- SMTP client of the learning reminder emails. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
@@ -170,6 +176,13 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- In-process SMTP server: tests never reach a real mail server. -->
+        <dependency>
+            <groupId>com.icegreen</groupId>
+            <artifactId>greenmail</artifactId>
+            <version>${greenmail.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
