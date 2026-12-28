@@ -20,6 +20,7 @@ class DraftingPublishCheckTest {
         "Có tên khóa học và chương trình",
         "Có ít nhất 1 bài học",
         "Mọi bài học có nội dung, đủ tệp hoặc đã chọn bài kiểm tra",
+        "Kịch bản Nhập vai đã hoàn chỉnh",
         "Bài kiểm tra cuối khóa đã xuất bản",
         "Đã chọn mức độ khóa học");
 
@@ -28,7 +29,7 @@ class DraftingPublishCheckTest {
     }
 
     private static BlockSnapshot text(String body) {
-        return new BlockSnapshot("text", body, 0, 0);
+        return new BlockSnapshot("text", body, 0, 0, false);
     }
 
     private static DraftSnapshot draft(String title, Long programId, String level, List<LessonSnapshot> lessons,
@@ -39,7 +40,8 @@ class DraftingPublishCheckTest {
     @Test
     void theLabelsAreThePagesOwn() {
         assertThat(List.of(DraftingPublishCheck.NAME_AND_PROGRAMME, DraftingPublishCheck.A_LESSON,
-            DraftingPublishCheck.LESSONS_COMPLETE, DraftingPublishCheck.FINAL_EXAM_PUBLISHED,
+            DraftingPublishCheck.LESSONS_COMPLETE, DraftingPublishCheck.SCENARIOS_COMPLETE,
+            DraftingPublishCheck.FINAL_EXAM_PUBLISHED,
             DraftingPublishCheck.LEVEL)).containsExactlyElementsOf(PAGE_REQUIRED_LABELS);
     }
 
@@ -79,12 +81,12 @@ class DraftingPublishCheckTest {
     void aLessonHasTheSameProblemsAsOnThePage() {
         assertThat(DraftingPublishCheck.problem(content())).isEqualTo("Thiếu nội dung");
         assertThat(DraftingPublishCheck.problem(content(text("  ")))).isEqualTo("Khối văn bản chưa có nội dung");
-        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("process", null, 0, 0))))
+        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("process", null, 0, 0, false))))
             .isEqualTo("Khối quy trình chưa có bước");
-        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("video", null, 0, 0))))
+        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("video", null, 0, 0, false))))
             .isEqualTo("Thiếu tệp");
-        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("attachment", null, 0, 0)))).isNull();
-        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("pdf", null, 0, 1)))).isNull();
+        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("attachment", null, 0, 0, false)))).isNull();
+        assertThat(DraftingPublishCheck.problem(content(new BlockSnapshot("pdf", null, 0, 1, false)))).isNull();
         assertThat(DraftingPublishCheck.problem(new LessonSnapshot("quiz", null, null, List.of())))
             .isEqualTo("Chưa chọn bài kiểm tra");
         assertThat(DraftingPublishCheck.problem(new LessonSnapshot("quiz", 4L, null, List.of()))).isNull();

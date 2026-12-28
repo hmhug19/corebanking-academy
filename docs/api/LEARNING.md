@@ -830,6 +830,12 @@ Quy tắc khi lưu nháp (vi phạm là `CORE-VALIDATION_FAILED`, ví dụ `role
 - `target` là Đối tượng nhận việc, `null` là Vai tự xử lý.
 - Kịch bản viết dở (thiếu chữ, chưa chọn Vai, chưa có đáp án, trỏ tới bước đã xóa) vẫn lưu nháp được.
 
+Khi xuất bản, mỗi Kịch bản còn phải có: Vai còn trong luồng và bối cảnh; ít nhất một quyết định, mỗi quyết định ở một bước
+còn tồn tại; Tình huống đủ tên và nội dung, bắt buộc khi bước không do Vai thực hiện; 2-5 lựa chọn đủ tên, hậu quả, giải
+thích và nơi nhận còn tồn tại; đúng một đáp án đúng. Thiếu thì trả `LEARNING-NOT_PUBLISHABLE` với **mọi lỗi** trong
+`errors`, ví dụ `chapters[0].lessons[2].blocks[1].roleplay.decisions[0].options`: "Bài “Chuyển tiền”, khối “Chuyển tiền qua
+NAPAS”: quyết định ở bước 5 chưa có đáp án đúng." Bước kiểm tra trước khi xuất bản của trợ lý soạn khóa dùng cùng luật.
+
 Bản nháp mới và bản sao khóa giữ nguyên Kịch bản, kể cả `key`. Schema: cột `lesson_blocks.roleplay_model` (jsonb), chạy
 `docs/sql/upgrade/2026-12-28-flow-roleplay.sql` **trước khi triển khai backend**.
 

@@ -29,6 +29,7 @@ public class DraftingPublishCheck {
     static final String NAME_AND_PROGRAMME = "Có tên khóa học và chương trình";
     static final String A_LESSON = "Có ít nhất 1 bài học";
     static final String LESSONS_COMPLETE = "Mọi bài học có nội dung, đủ tệp hoặc đã chọn bài kiểm tra";
+    static final String SCENARIOS_COMPLETE = "Kịch bản Nhập vai đã hoàn chỉnh";
     static final String FINAL_EXAM_PUBLISHED = "Bài kiểm tra cuối khóa đã xuất bản";
     static final String LEVEL = "Đã chọn mức độ khóa học";
     /** The block types that hold a file (the page's FILE_USAGE); an attachment block may have none. */
@@ -65,6 +66,10 @@ public class DraftingPublishCheck {
         if (unfinished > 0) {
             blockers.add(LESSONS_COMPLETE);
             blockers.add(unfinished + " bài chưa có nội dung");
+        }
+        if (draft.lessons().stream().flatMap(lesson -> lesson.blocks().stream())
+            .anyMatch(BlockSnapshot::scenarioIncomplete)) {
+            blockers.add(SCENARIOS_COMPLETE);
         }
         if (draft.finalQuizId() != null && !"DRAFT".equals(examStatus) && !"PUBLISHED".equals(examStatus)) {
             blockers.add(FINAL_EXAM_PUBLISHED);

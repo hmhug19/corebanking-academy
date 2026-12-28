@@ -1,5 +1,6 @@
 package vn.com.coreacademy.learning.mapper;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,6 +20,16 @@ public final class RoleplayModelJson {
 
     public static RoleplayModel read(JsonNode column) {
         return present(column) ? JSON.convertValue(column, RoleplayModel.class) : null;
+    }
+
+    /** Đọc từ cột jsonb lấy bằng SQL thuần; null khi cột trống. */
+    public static RoleplayModel parse(String column) {
+        try {
+            return column == null ? null : JSON.readValue(column, RoleplayModel.class);
+        } catch (JsonProcessingException ex) {
+            // Không kèm ex: thông báo của Jackson trích nguyên nội dung cột.
+            throw new IllegalStateException("Stored RoleplayModel is not readable");
+        }
     }
 
     public static JsonNode column(RoleplayModel roleplay) {

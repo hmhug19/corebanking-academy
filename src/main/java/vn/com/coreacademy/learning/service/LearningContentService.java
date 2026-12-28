@@ -23,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.audit.service.IdentityAuditService;
+import vn.com.coreacademy.common.dto.FieldViolation;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.learning.constants.LearningCodes.AssetStatus;
@@ -841,11 +842,14 @@ public class LearningContentService {
         if (detail.chapters().isEmpty()) {
             throw new BusinessException(LearningResponseCode.NOT_PUBLISHABLE);
         }
-        for (var chapter : detail.chapters()) {
+        List<FieldViolation> problems = new ArrayList<>();
+        for (int c = 0; c < detail.chapters().size(); c++) {
+            var chapter = detail.chapters().get(c);
             if (chapter.lessons().isEmpty()) {
                 throw new BusinessException(LearningResponseCode.NOT_PUBLISHABLE);
             }
-            for (var lesson : chapter.lessons()) {
+            for (int l = 0; l < chapter.lessons().size(); l++) {
+                var lesson = chapter.lessons().get(l);
                 if (lesson.lesson().isRequired()) {
                     requiredLessons++;
                 }
@@ -864,13 +868,19 @@ public class LearningContentService {
                 if (lesson.blocks().isEmpty() || lesson.blocks().stream().noneMatch(b -> b.block().isRequired())) {
                     throw new BusinessException(LearningResponseCode.NOT_PUBLISHABLE);
                 }
-                for (var block : lesson.blocks()) {
+                for (int b = 0; b < lesson.blocks().size(); b++) {
+                    var block = lesson.blocks().get(b);
                     validatePublishedBlock(block);
+                    problems.addAll(roleplayProblems("chapters[" + c + "].lessons[" + l + "].blocks[" + b + "].",
+                        lesson.lesson().title(), block.block()));
                 }
             }
         }
         if (requiredLessons == 0) {
             throw new BusinessException(LearningResponseCode.NOT_PUBLISHABLE);
+        }
+        if (!problems.isEmpty()) {
+            throw new BusinessException(LearningResponseCode.NOT_PUBLISHABLE, problems);
         }
         if (revision.getCoverAssetId() != null) {
             usableAsset(course, revision.getCoverAssetId());
@@ -883,6 +893,17 @@ public class LearningContentService {
                 throw new BusinessException(LearningResponseCode.FINAL_EXAM_UNPUBLISHED);
             }
         }
+    }
+
+    /** Lỗi Kịch bản của một khối, kèm đường dẫn và tên bài, khối để người soạn tới thẳng chỗ thiếu. */
+    private static List<FieldViolation> roleplayProblems(String path, String lesson,
+                                                         LearningViews.LessonBlockView block) {
+        String title = block.title() == null || block.title().isBlank() ? "Mô phỏng luồng" : block.title();
+        String named = "Bài “" + lesson + "”, khối “" + title + "”: ";
+
+        return RoleplayPublishRules.problems(block.flow(), block.roleplay()).stream()
+            .map(problem -> new FieldViolation(path + problem.field(), problem.code(), named + problem.message()))
+            .toList();
     }
 
     private void validatePublishedBlock(LearningDetails.BlockDetail detail) {
