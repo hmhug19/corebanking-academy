@@ -283,6 +283,7 @@ INSERT INTO learning_hub.functions(code, name, route_pattern, sort_no) VALUES
     ('QUIZ_TAKING'            , 'Làm bài kiểm tra'             , '/quiz'             ,  40),
     ('COURSE_MANAGEMENT'      , 'Quản lý khóa học'             , '/admin/courses'    ,  50),
     ('TRAINING_CATALOG'       , 'Lĩnh vực và chương trình'     , '/admin/catalog'    ,  55),
+    ('LEARNING_PATH_MANAGEMENT', 'Lộ trình của nhóm'           , '/admin/paths'      ,  57),
     ('LESSON_MANAGEMENT'      , 'Thư viện bài giảng'           , '/admin/lessons'    ,  60),
     ('QUESTION_BANK'          , 'Ngân hàng câu hỏi'            , '/admin/questions'  ,  70),
     ('QUIZ_MANAGEMENT'        , 'Quản lý bài kiểm tra'         , '/admin/quizzes'    ,  80),
@@ -309,12 +310,12 @@ WHERE (r.code = 'LEARNER' AND f.code IN (
       ))
    OR (r.code = 'INSTRUCTOR' AND f.code IN (
           'PROFILE', 'TRAINING_CATALOG', 'COURSE_MANAGEMENT', 'LESSON_MANAGEMENT', 'QUESTION_BANK', 'QUIZ_MANAGEMENT',
-          'REPORTING',
+          'REPORTING', 'LEARNING_PATH_MANAGEMENT',
           'AI_ASSISTANT'
       ))
    OR (r.code IN ('ADMIN', 'SUPER_ADMIN') AND f.code IN (
           'PROFILE', 'USER_MANAGEMENT', 'ORGANIZATION_MANAGEMENT', 'ROLE_MANAGEMENT', 'TRAINING_CATALOG',
-          'COURSE_MANAGEMENT',
+          'COURSE_MANAGEMENT', 'LEARNING_PATH_MANAGEMENT',
           'LESSON_MANAGEMENT', 'QUESTION_BANK', 'QUIZ_MANAGEMENT', 'COURSE_ASSIGNMENT', 'REPORTING', 'SYSTEM_AUDIT',
           'AI_ASSISTANT'
       ))
