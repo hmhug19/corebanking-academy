@@ -37,6 +37,9 @@ public class AssessmentReportRepository {
 
     private final EntityManager entityManager;
 
+    public record BankQuestion(Long id, Long programId) {
+    }
+
     /** Phạm vi đã tính (global hoặc org/team) và bộ lọc tùy chọn; orgIds đã gồm cây con. */
     public record Criteria(boolean global, Set<Long> scopeOrgIds, Set<Long> scopeTeamIds, Set<Long> orgIds,
                            Long teamId, Long courseId, Long quizId, String userId, Instant from, Instant to) {
@@ -375,8 +378,14 @@ public class AssessmentReportRepository {
 
     /** Phân tích câu hỏi theo (câu, version): tỷ lệ sai gồm cả bỏ trống, trên lượt đã chấm trong phạm vi. */
     public Page<AssessmentViews.QuestionStatRow> questions(Criteria criteria, Pageable page) {
+        return questions(criteria, 1, page);
+    }
+
+    /** Như trên nhưng bỏ câu có ít hơn minServed lượt. */
+    public Page<AssessmentViews.QuestionStatRow> questions(Criteria criteria, int minServed, Pageable page) {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("graded", GRADED);
+        params.put("minServed", minServed);
         NativeSearchQuery sql = new NativeSearchQuery("""
             from (
                 select aq.question_id, aq.question_version,
@@ -391,6 +400,7 @@ public class AssessmentReportRepository {
                 where a.status in (:graded)
                   {conditions}
                 group by aq.question_id, aq.question_version
+                having count(*) >= :minServed
             ) r
             left join learning_hub.questions q on q.question_id = r.question_id
             """.replace("{conditions}", attemptConditions("a", criteria, params)));
@@ -401,6 +411,19 @@ public class AssessmentReportRepository {
             """, AssessmentViews.QuestionStatRow.class, page, Map.of("id", "r.question_id",
                 "questionId", "r.question_id", "timesServed", "r.times_served",
                 "wrongPercent", "(r.times_served - r.times_correct) * 1.0 / r.times_served"));
+    }
+
+    /** Những câu còn trong ngân hàng (chưa xóa cứng, chưa xóa mềm). */
+    @SuppressWarnings("unchecked")
+    public List<BankQuestion> bankQuestions(Set<Long> questionIds) {
+        if (questionIds.isEmpty()) {
+            return List.of();
+        }
+        return entityManager.createNativeQuery("""
+            select q.question_id, q.program_id
+            from learning_hub.questions q
+            where q.question_id in (:ids) and not q.is_deleted
+            """, BankQuestion.class).setParameter("ids", questionIds).getResultList();
     }
 
     private static Query bind(Query query, Map<String, Object> params) {

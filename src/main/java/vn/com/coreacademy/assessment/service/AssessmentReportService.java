@@ -7,12 +7,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.assessment.constants.AssessmentCodes.AttemptStatus;
@@ -22,6 +25,7 @@ import vn.com.coreacademy.assessment.dto.AssessmentViews;
 import vn.com.coreacademy.assessment.entity.Quiz;
 import vn.com.coreacademy.assessment.exception.AssessmentResponseCode;
 import vn.com.coreacademy.assessment.repository.AssessmentReportRepository;
+import vn.com.coreacademy.assessment.repository.AssessmentReportRepository.BankQuestion;
 import vn.com.coreacademy.assessment.repository.AssessmentReportRepository.Criteria;
 import vn.com.coreacademy.assessment.repository.AssessmentRepository;
 import vn.com.coreacademy.common.dto.PageResponse;
@@ -35,6 +39,7 @@ import vn.com.coreacademy.learning.service.LearningAssessmentAccess.ReportScope;
  * Báo cáo Quiz Engine chỉ đọc, tính từ dữ liệu gốc trong phạm vi của caller (SUPER_ADMIN/ADMIN/INSTRUCTOR/
  * REPORT_VIEWER theo GLOBAL/ORG gồm cây con/TEAM). Bộ lọc đơn vị/nhóm chỉ thu hẹp thêm, không mở rộng phạm vi.
  */
+@Slf4j
 @Service
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
@@ -97,6 +102,34 @@ public class AssessmentReportService {
     public PageResponse<AssessmentViews.QuestionStatRow> questions(Filter filter, int page, int size, String sort) {
         return PageResponse.from(reports.questions(criteria(filter, null), PageQuery.of(page, size, sort,
             QUESTION_SORTS)));
+    }
+
+    /**
+     * Câu hay sai của một khóa cho người quản lý khóa, trên mọi lượt đã chấm của mọi phiên bản và lần học. Quyền xét theo
+     * khóa chứ không theo phạm vi báo cáo, nên giảng viên chỉ quản lý khóa của mình vẫn xem được.
+     */
+    public AssessmentViews.CourseQuestionStats courseQuestions(Long courseId, Long quizId, int page, int size) {
+        learning.requireManagedCourse(courseId);
+        Criteria criteria = new Criteria(true, Set.of(), Set.of(), null, null, courseId, quizId, null, null, null);
+        Sort sort = Sort.by(Sort.Order.desc("wrongPercent"), Sort.Order.desc("timesServed"),
+            Sort.Order.asc("questionId"));
+        Pageable request = PageQuery.of(page, size, "questionId", QUESTION_SORTS).withSort(sort);
+        List<AssessmentViews.ReportQuizOption> quizzes = reports.quizOptions(new Criteria(true, Set.of(), Set.of(),
+            null, null, courseId, null, null, null, null));
+        long startedAt = System.nanoTime();
+        Page<AssessmentViews.QuestionStatRow> rows = reports.questions(criteria,
+            AssessmentLimits.FOLLOW_UP_MIN_ANSWERS, request);
+        log.info("Course follow-up questions courseId={} queryMs={}", courseId,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
+        Map<Long, BankQuestion> bank = reports.bankQuestions(rows.stream()
+            .map(AssessmentViews.QuestionStatRow::questionId).collect(Collectors.toSet())).stream()
+            .collect(Collectors.toMap(BankQuestion::id, question -> question));
+        return new AssessmentViews.CourseQuestionStats(AssessmentLimits.FOLLOW_UP_MIN_ANSWERS, quizzes,
+            PageResponse.from(rows.map(row -> {
+                BankQuestion question = bank.get(row.questionId());
+                return new AssessmentViews.CourseQuestionRow(row, question != null,
+                    question == null ? null : question.programId());
+            })));
     }
 
     /** Năng lực của chính caller trên mọi lượt đã chấm (tùy chọn theo khóa); không cần quyền báo cáo. */

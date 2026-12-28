@@ -93,6 +93,7 @@ Module Assessment truy cập Learning qua adapter công khai `LearningAssessment
 | 42 | GET `/api/v1/reports/assessment/learners?quizId` | Học viên được giao theo đề, gồm cả người chưa thi; sort `userId/finalScore/lastSubmittedAt` |
 | 43 | GET `/api/v1/reports/assessment/competency?groupBy=user\|org` | Năng lực theo học viên hoặc đơn vị lúc thi |
 | 44 | GET `/api/v1/reports/assessment/questions` | Phân tích câu hỏi theo phiên bản, câu sai nhiều nhất trước |
+| 44a | GET `/api/v1/instructor/courses/{courseId}/follow-up/questions?quizId&page&size` | Câu hay sai của một khóa cho người quản lý khóa: cách tính như API 44, chỉ câu có từ `minAnswers` (5) lượt, sai nhiều nhất trước, kèm danh sách bài kiểm tra để lọc và `inBank` (câu còn trong ngân hàng). Không có đáp án và tên người trả lời |
 | 45 | GET `/api/v1/reports/assessment/{type}/export` | CSV cho `results/learners/competency/questions`, tối đa 10.000 dòng |
 | 46 | GET `/api/v1/me/competency?courseId` | Năng lực của chính học viên |
 | 47 | GET `/api/v1/me/courses/{courseId}/quizzes` | Đề đã xuất bản của khóa (FINAL_EXAM cuối) kèm lượt còn lại, lý do chặn và `lessonId` của bài quiz |

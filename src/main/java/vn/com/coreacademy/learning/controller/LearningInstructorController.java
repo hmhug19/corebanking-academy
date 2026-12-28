@@ -70,14 +70,16 @@ public class LearningInstructorController {
             - Phạm vi như danh sách khóa giảng viên (toàn cục, đơn vị, nhóm hoặc khóa do mình tạo); người không quản
               lý khóa nào nhận trang rỗng.
             - status lọc theo new | answered | resolved; bỏ trống là mọi trạng thái.
+            - courseId lọc theo một khóa; khóa người gọi không quản lý cho trang rỗng.
             - Nhận xét công khai và đánh giá sao không có mặt ở đây.
             """
     )
     public BaseResponse<PageResponse<InstructorFeedbackView>> feedback(
         @RequestParam(required = false) @Pattern(regexp = "new|answered|resolved") String status,
+        @RequestParam(required = false) @Positive Long courseId,
         @RequestParam(defaultValue = "0") @Min(0) int page,
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return BaseResponse.ok(feedback.list(status, page, size));
+        return BaseResponse.ok(feedback.list(status, courseId, page, size));
     }
 
     @GetMapping("/feedback/summary")
@@ -87,11 +89,12 @@ public class LearningInstructorController {
         summary = "Số câu hỏi chưa trả lời",
         description = """
             newCount là số câu hỏi và báo nội dung chưa được trả lời (status=new) trên các khóa người gọi quản lý;
-            0 với người không quản lý khóa nào. Chuông thông báo dùng số này.
+            0 với người không quản lý khóa nào. Chuông thông báo dùng số này. courseId chỉ đếm của một khóa.
             """
     )
-    public BaseResponse<InstructorFeedbackSummary> feedbackSummary() {
-        return BaseResponse.ok(feedback.summary());
+    public BaseResponse<InstructorFeedbackSummary> feedbackSummary(
+        @RequestParam(required = false) @Positive Long courseId) {
+        return BaseResponse.ok(feedback.summary(courseId));
     }
 
     @PostMapping("/feedback/{feedbackId}/reply")

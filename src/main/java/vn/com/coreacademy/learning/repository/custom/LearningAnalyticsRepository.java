@@ -64,7 +64,7 @@ public class LearningAnalyticsRepository {
     public record Manager(SearchScope scope, String userId, Long orgId) {
     }
 
-    private record Source(String sql, Map<String, Object> params) {
+    record Source(String sql, Map<String, Object> params) {
         Query bind(Query query) {
             params.forEach(query::setParameter);
             return query;
@@ -208,7 +208,8 @@ public class LearningAnalyticsRepository {
         return source(criteria, "", List.of());
     }
 
-    private Source source(Criteria criteria, String joins, List<String> extraConditions) {
+    /** Trang theo dõi khóa dùng chung nguồn này để lần học, hạn và quá hạn không lệch với báo cáo. */
+    Source source(Criteria criteria, String joins, List<String> extraConditions) {
         Map<String, Object> params = parameters(criteria);
         List<String> conditions = new ArrayList<>(extraConditions);
         LearningReportFilter filter = criteria.filter();

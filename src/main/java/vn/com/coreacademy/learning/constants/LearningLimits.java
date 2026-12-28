@@ -24,6 +24,11 @@ public final class LearningLimits {
     /** Số người giao thêm trong một lần; cả lần giao giữ khóa ghi học tập trong một transaction. */
     public static final int MAX_PATH_LEARNERS_PER_REQUEST = 100;
     public static final int MAX_PATH_END_REASON_LENGTH = 500;
+    /** Số ngày không có hoạt động để một học viên được coi là chậm và đang dừng ở một bài. */
+    public static final int FOLLOW_UP_IDLE_DAYS = 7;
+    /** Số người nhắc hoặc gia hạn trong một lần; cả lần giữ khóa ghi học tập trong một transaction. */
+    public static final int MAX_FOLLOW_UP_LEARNERS = 100;
+    public static final int MAX_EXTEND_REASON_LENGTH = 500;
     public static final int MAX_NOTES_PER_LESSON = 500;
     public static final int MAX_BOOKMARKS_PER_LESSON = 500;
     public static final int MAX_VIDEO_CHAPTERS = 50;

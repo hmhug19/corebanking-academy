@@ -27,6 +27,8 @@ public final class AssessmentLimits {
     public static final int REVIEW_LESSONS_PER_COMPETENCY = 3;
     public static final int REVIEW_DEFAULT_COMPETENCIES = 3;
     public static final int REVIEW_MAX_COMPETENCIES = 10;
+    /** Dưới số lượt này một người trả lời sai đã làm tỷ lệ lệch từ 20 điểm, nên trang theo dõi khóa không hiện câu đó. */
+    public static final int FOLLOW_UP_MIN_ANSWERS = 5;
     public static final int MAX_EXPORT_ROWS = 10_000;
     public static final int MAX_IMPORT_ROWS = 1000;
     public static final int MAX_IMPORT_ERRORS = 200;
