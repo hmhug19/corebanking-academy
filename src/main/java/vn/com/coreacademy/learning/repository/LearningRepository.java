@@ -137,6 +137,26 @@ public class LearningRepository {
         entityManager.lock(value, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
     }
 
+    /**
+     * Đổi chỗ bài trong cây mà không đụng version, updated_by và update_time: vị trí thuộc cấu trúc khóa, nên chèn
+     * hoặc sắp lại bài không biến các bài khác thành "vừa sửa".
+     */
+    public void placeLesson(CourseLesson lesson, Long chapterId, int sortNo) {
+        entityManager.createQuery("""
+            update CourseLesson l set l.chapterId = :chapter, l.sortNo = :sort where l.id = :id
+            """).setParameter("chapter", chapterId).setParameter("sort", sortNo)
+            .setParameter("id", lesson.getId()).executeUpdate();
+        entityManager.refresh(lesson);
+    }
+
+    /** Ghi bài gốc của bản sao vừa tạo; giữ version 0 để nhận ra bài chưa ai sửa (CourseLesson.untouchedCopy). */
+    public void linkSourceLesson(CourseLesson lesson, Long sourceLessonId) {
+        entityManager.createQuery("""
+            update CourseLesson l set l.sourceLessonId = :source where l.id = :id
+            """).setParameter("source", sourceLessonId).setParameter("id", lesson.getId()).executeUpdate();
+        entityManager.refresh(lesson);
+    }
+
     public boolean teamInUse(Long teamId) {
         return Boolean.TRUE.equals(entityManager.createNativeQuery("""
             select exists (select 1 from learning_hub.courses where owner_team_id = :id)

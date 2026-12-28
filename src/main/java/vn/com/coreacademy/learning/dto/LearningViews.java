@@ -164,7 +164,17 @@ public final class LearningViews {
         Long rowVersion,
         Instant createTime,
         Instant updateTime,
-        String aiState) {
+        String aiState,
+        @Schema(description = "Tên người sửa bài gần nhất (lúc sửa là updateTime); chỉ có ở cây khóa của người soạn. "
+            + "null với học viên và với bài vừa chép từ phiên bản trước, chưa ai sửa trong bản này.", nullable = true)
+        String lastEditedBy) {
+
+        /** Static vì MapStruct coi method một tham số trả về cùng kiểu là setter của record. */
+        public static CourseLessonView authored(CourseLessonView v, String lastEditedBy) {
+            return new CourseLessonView(v.id, v.chapterId, v.title, v.lessonType, v.estimatedDurationSeconds,
+                v.isRequired, v.sortNo, v.sourceLessonId, v.quizId, v.scormPackageId, v.scormCompletionRule,
+                v.rowVersion, v.createTime, v.updateTime, v.aiState, lastEditedBy);
+        }
     }
 
     public record LessonBlockView(

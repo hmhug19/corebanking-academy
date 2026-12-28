@@ -316,7 +316,7 @@ curl --silent --show-error --request GET "${BASE_URL}/api/v1/courses/${COURSE_ID
 
 ## 12. Lưu toàn bộ nội dung bản nháp
 
-PUT thay toàn bộ cây nháp và cấp lại ID chương/bài/khối; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+PUT gửi cả cây nháp; thứ tự theo mảng. Chương/bài/khối gửi kèm chapterId/lessonId/blockId thì giữ ID, không kèm là dòng mới, không gửi lại là xóa. Gửi expectedVersion mới nhất.
 
 ```bash
 curl --silent --show-error --request PUT "${BASE_URL}/api/v1/courses/${COURSE_ID}/revisions/${REVISION_ID}" \

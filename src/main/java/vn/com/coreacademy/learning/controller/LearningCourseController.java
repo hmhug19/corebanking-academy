@@ -95,7 +95,9 @@ public class LearningCourseController {
     @Operation(
         summary = "Lưu toàn bộ nội dung bản nháp",
         description = """
-            PUT thay toàn bộ cây nháp và cấp lại ID chương/bài/khối; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+            PUT gửi cả cây nháp; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+            - Chương/bài/khối gửi kèm ID thì được sửa tại chỗ và giữ ID; không kèm ID là dòng mới.
+            - Dòng không gửi lại bị xóa; ID của bản nháp khác hoặc gửi hai lần bị từ chối.
             """
     )
     public BaseResponse<LearningDetails.CourseDetail> save(@PathVariable @Positive Long courseId,

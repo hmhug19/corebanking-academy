@@ -49,6 +49,7 @@ public interface LearningMapper {
 
     LearningViews.CourseChapterView view(CourseChapter value);
 
+    @Mapping(target = "lastEditedBy", ignore = true)
     LearningViews.CourseLessonView view(CourseLesson value);
 
     @Mapping(target = "videoChapters", expression = "java(LessonBlockJson.chapters(value.getVideoChapters()))")

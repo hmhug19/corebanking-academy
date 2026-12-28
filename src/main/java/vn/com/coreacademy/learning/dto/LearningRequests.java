@@ -182,7 +182,13 @@ public final class LearningRequests {
     }
 
     public record ChapterInput(@NotBlank @Size(max = 255) String title,
-                               @NotNull @Size(max = 100) List<@Valid LessonInput> lessons) {
+                               @NotNull @Size(max = 100) List<@Valid LessonInput> lessons,
+                               @Schema(description = "ID của chương đã lưu trong bản nháp này; null với chương mới.",
+                                   nullable = true)
+                               @Positive Long chapterId) {
+        public ChapterInput(String title, List<LessonInput> lessons) {
+            this(title, lessons, null);
+        }
     }
 
     public record LessonInput(
@@ -197,7 +203,17 @@ public final class LearningRequests {
         @Schema(description = "Điều kiện SCORM: completed_or_passed (mặc định khi bỏ trống) hoặc passed. "
             + "Chỉ gửi cho bài SCORM; trạng thái do SCO cung cấp, không suy từ điểm raw.")
         @Pattern(regexp = ScormCompletion.PATTERN)
-        String scormCompletionRule) {
+        String scormCompletionRule,
+        @Schema(description = "ID của bài đã lưu trong bản nháp này; null với bài mới. Bài giữ ID qua mọi lần lưu.",
+            nullable = true)
+        @Positive Long lessonId) {
+        public LessonInput(String title, String lessonType, BigDecimal estimatedDurationSeconds,
+                           boolean isRequired, Long quizId, List<BlockInput> blocks, Long scormPackageId,
+                           String scormCompletionRule) {
+            this(title, lessonType, estimatedDurationSeconds, isRequired, quizId, blocks, scormPackageId,
+                scormCompletionRule, null);
+        }
+
         public LessonInput(String title, String lessonType, BigDecimal estimatedDurationSeconds,
                            boolean isRequired, Long quizId, List<BlockInput> blocks, Long scormPackageId) {
             this(title, lessonType, estimatedDurationSeconds, isRequired, quizId, blocks, scormPackageId, null);
@@ -227,7 +243,18 @@ public final class LearningRequests {
         FlowModel flow,
         @Schema(description = "Chỉ khối flow: Kịch bản Nhập vai, gồm cả đáp án; null khi khối chỉ để xem.",
             nullable = true)
-        RoleplayModel roleplay) {
+        RoleplayModel roleplay,
+        @Schema(description = "ID của khối đã lưu trong bản nháp này; null với khối mới.", nullable = true)
+        @Positive Long blockId) {
+
+        public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
+                          BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,
+                          List<StepInput> steps, List<VideoChapterInput> videoChapters,
+                          List<TranscriptLineInput> transcript, boolean allowSeeking, FlowModel flow,
+                          RoleplayModel roleplay) {
+            this(blockType, title, body, bodyFormat, completionMode, completionThreshold, isRequired, assets, steps,
+                videoChapters, transcript, allowSeeking, flow, roleplay, null);
+        }
 
         public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
                           BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,

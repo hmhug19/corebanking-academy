@@ -1,6 +1,7 @@
 package vn.com.coreacademy.community.service;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -112,6 +113,14 @@ public class CommunityLearningService implements LearningResourceExtension {
             link.setStatus("active");
             repository.save(link, actor.person().id());
         }
+    }
+
+    @Override
+    @Transactional
+    public void removeLessonResources(Long revisionId, Collection<Long> lessonIds) {
+        learning.links(revisionId).stream()
+            .filter(link -> link.getLessonId() != null && lessonIds.contains(link.getLessonId()))
+            .forEach(repository::remove);
     }
 
     private void publishable(Long revisionId, Long orgId, Actor actor) {

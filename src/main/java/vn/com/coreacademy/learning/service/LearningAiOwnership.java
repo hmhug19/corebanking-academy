@@ -20,10 +20,10 @@ import vn.com.coreacademy.learning.repository.LearningRepository;
 
 /**
  * Who owns a lesson of an AI generated course: the generation job (state {@code pending}, {@code writing},
- * {@code written}) or the author ({@code user_edited}). A user save replaces the whole draft tree, so the state is kept
- * by position: a lesson whose content differs from what the job wrote becomes {@code user_edited}, and the job never
- * writes such a lesson again. While the structure is locked, a save that adds, removes or reorders chapters or
- * lessons is refused. A course without AI managed lessons is not touched.
+ * {@code written}) or the author ({@code user_edited}). The state follows the lesson by its id, or by its position when
+ * the page sent no ids and the whole tree was replaced: a lesson whose content differs from what the job wrote becomes
+ * {@code user_edited}, and the job never writes such a lesson again. While the structure is locked, a save that adds,
+ * removes or reorders chapters or lessons is refused. A course without AI managed lessons is not touched.
  */
 @Component
 @RequiredArgsConstructor
@@ -37,11 +37,11 @@ public class LearningAiOwnership {
     private final List<CourseStructureGuard> guards;
 
     /** One lesson as it was before the save. */
-    record Before(String title, String state, String fingerprint) {
+    record Before(Long id, String title, String state, String fingerprint) {
     }
 
     /** The AI managed lessons of the revision as they were before a save. */
-    record Snapshot(List<String> chapterTitles, List<List<Before>> lessons) {
+    record Snapshot(List<Long> chapterIds, List<String> chapterTitles, List<List<Before>> lessons) {
     }
 
     /** The AI managed lessons of the revision, or null when it has none. */
@@ -56,20 +56,22 @@ public class LearningAiOwnership {
         Map<Long, List<ProcessStep>> steps = new HashMap<>();
         repository.steps(revisionId).forEach(step -> steps.computeIfAbsent(step.getBlockId(),
             key -> new ArrayList<>()).add(step));
+        List<Long> ids = new ArrayList<>();
         List<String> titles = new ArrayList<>();
         List<List<Before>> result = new ArrayList<>();
         for (CourseChapter chapter : repository.chapters(revisionId)) {
+            ids.add(chapter.getId());
             titles.add(chapter.getTitle());
             List<Before> row = new ArrayList<>();
             for (CourseLesson lesson : lessons) {
                 if (lesson.getChapterId().equals(chapter.getId())) {
-                    row.add(new Before(lesson.getTitle(), lesson.getAiState(),
+                    row.add(new Before(lesson.getId(), lesson.getTitle(), lesson.getAiState(),
                         fingerprint(blocks.getOrDefault(lesson.getId(), List.of()), steps)));
                 }
             }
             result.add(row);
         }
-        return new Snapshot(titles, result);
+        return new Snapshot(ids, titles, result);
     }
 
     /** Throws when the structure is locked and the new content adds, removes or reorders chapters or lessons. */
@@ -77,21 +79,33 @@ public class LearningAiOwnership {
         if (guards.stream().noneMatch(guard -> guard.structureLocked(revisionId))) {
             return;
         }
-        List<LearningRequests.ChapterInput> chapters = content.chapters();
-        boolean same = chapters.size() == before.lessons().size();
-        for (int i = 0; same && i < chapters.size(); i++) {
-            same = chapters.get(i).lessons().size() == before.lessons().get(i).size();
-        }
-        if (same && (reordered(before.chapterTitles(),
-            chapters.stream().map(LearningRequests.ChapterInput::title).toList())
-            || reorderedLessons(before.lessons(), chapters))) {
-            same = false;
-        }
-        if (!same) {
+        if (!(hasIds(content) ? sameIds(before, content.chapters()) : sameOutline(before, content.chapters()))) {
             throw BusinessException.validation("chapters", "STRUCTURE_LOCKED",
                 "Dàn ý đã được duyệt và AI đang viết bài nên chưa thêm, xóa hoặc đổi thứ tự chương, bài được. "
                     + "Hãy dừng việc tạo bằng AI hoặc chờ xong.");
         }
+    }
+
+    private static boolean hasIds(LearningRequests.DraftContent content) {
+        return content.chapters().stream().anyMatch(chapter -> chapter.chapterId() != null
+            || chapter.lessons().stream().anyMatch(lesson -> lesson.lessonId() != null));
+    }
+
+    private static boolean sameIds(Snapshot before, List<LearningRequests.ChapterInput> chapters) {
+        return before.chapterIds().equals(chapters.stream().map(LearningRequests.ChapterInput::chapterId).toList())
+            && before.lessons().stream().map(row -> row.stream().map(Before::id).toList()).toList()
+                .equals(chapters.stream().map(chapter -> chapter.lessons().stream()
+                    .map(LearningRequests.LessonInput::lessonId).toList()).toList());
+    }
+
+    private static boolean sameOutline(Snapshot before, List<LearningRequests.ChapterInput> chapters) {
+        boolean same = chapters.size() == before.lessons().size();
+        for (int i = 0; same && i < chapters.size(); i++) {
+            same = chapters.get(i).lessons().size() == before.lessons().get(i).size();
+        }
+        return same && !reordered(before.chapterTitles(),
+            chapters.stream().map(LearningRequests.ChapterInput::title).toList())
+            && !reorderedLessons(before.lessons(), chapters);
     }
 
     private static boolean reorderedLessons(List<List<Before>> before, List<LearningRequests.ChapterInput> chapters) {
@@ -121,6 +135,9 @@ public class LearningAiOwnership {
     void reconcile(Long revisionId, Snapshot before, LearningRequests.DraftContent content) {
         List<CourseChapter> chapters = repository.chapters(revisionId);
         List<CourseLesson> lessons = repository.lessons(revisionId);
+        boolean byId = hasIds(content);
+        Map<Long, Before> beforeById = new HashMap<>();
+        before.lessons().forEach(row -> row.forEach(lesson -> beforeById.put(lesson.id(), lesson)));
         for (int ci = 0; ci < chapters.size(); ci++) {
             List<CourseLesson> row = new ArrayList<>();
             for (CourseLesson lesson : lessons) {
@@ -130,8 +147,7 @@ public class LearningAiOwnership {
             }
             for (int li = 0; li < row.size(); li++) {
                 LearningRequests.LessonInput sent = content.chapters().get(ci).lessons().get(li);
-                Before old = ci < before.lessons().size() && li < before.lessons().get(ci).size()
-                    ? before.lessons().get(ci).get(li) : null;
+                Before old = byId ? beforeById.get(sent.lessonId()) : at(before, ci, li);
                 String state = stateOf(old, sent);
                 if (!state.equals(row.get(li).getAiState())) {
                     row.get(li).setAiState(state);
@@ -139,6 +155,11 @@ public class LearningAiOwnership {
                 }
             }
         }
+    }
+
+    private static Before at(Snapshot before, int chapter, int lesson) {
+        return chapter < before.lessons().size() && lesson < before.lessons().get(chapter).size()
+            ? before.lessons().get(chapter).get(lesson) : null;
     }
 
     private static String stateOf(Before old, LearningRequests.LessonInput sent) {
