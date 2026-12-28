@@ -311,6 +311,15 @@ public final class LearningCodes {
         }
     }
 
+    /** Khóa chống trùng của learning_reminders. */
+    public static final class ReminderKey {
+        /** Nhắc do quản lý bấm; email nhắc học nhận ra loại này bằng tiền tố. */
+        public static final String MANUAL_PREFIX = "manual:recipient:";
+
+        private ReminderKey() {
+        }
+    }
+
     /** Loại một dòng trong dòng nhắc học: nhắc hạn, hoặc thông báo gamification (huy hiệu, lên cấp). */
     public static final class ReminderKind {
         public static final String DEADLINE = "DEADLINE";

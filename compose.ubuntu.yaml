@@ -48,6 +48,21 @@ services:
       # Set to false in .env.ubuntu and run `up` again to pause giving team learning paths.
       LEARNING_PATH_TASK_ENABLED: ${LEARNING_PATH_TASK_ENABLED:-true}
       LEARNING_PATH_TASK_POLL: ${LEARNING_PATH_TASK_POLL:-60s}
+      # Learning reminder emails, off by default: docs/operations/EMAIL_REMINDERS.md. MAIL_PASSWORD only in .env.ubuntu.
+      EMAIL_REMINDER_ENABLED: ${EMAIL_REMINDER_ENABLED:-false}
+      EMAIL_REMINDER_POLL: ${EMAIL_REMINDER_POLL:-60s}
+      EMAIL_REDIRECT_TO: ${EMAIL_REDIRECT_TO:-}
+      EMAIL_ALLOWED_ADDRESSES: ${EMAIL_ALLOWED_ADDRESSES:-}
+      EMAIL_ALLOWED_DOMAINS: ${EMAIL_ALLOWED_DOMAINS:-}
+      EMAIL_DAILY_LIMIT: ${EMAIL_DAILY_LIMIT:-400}
+      APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-${SCORM_LMS_ORIGIN}}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SECURITY: ${MAIL_SECURITY:-starttls}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-CHAN Academy}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=65.0 -XX:+ExitOnOutOfMemoryError}
     ports:
       - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-8019}:8019"

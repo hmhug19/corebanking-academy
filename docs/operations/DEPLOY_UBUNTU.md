@@ -184,6 +184,8 @@ openssl rand -base64 64 | tr -d '\n'
 
 Không để các giá trị `CHANGE_ME`, `DB_HOST`, `FRONTEND_DOMAIN` trong file chạy thật. Không truyền secret qua build argument; Compose chỉ truyền secret vào môi trường runtime. `.env*` bị loại khỏi build context và không được commit file môi trường thật; kiểm tra staging thực tế vì ignore không bảo vệ file đã tracked hoặc bị negate. [Docker: quản lý secret khi build](https://docs.docker.com/build/building/secrets/).
 
+Email nhắc học mặc định tắt; cách bật, chạy thử và dừng khẩn cấp ở [EMAIL_REMINDERS.md](EMAIL_REMINDERS.md).
+
 Ứng dụng trong container không mount/read `.env.ubuntu`: Compose đọc file này và truyền những biến được khai báo trong `environment`. Không dùng `localhost` làm DB host nếu PostgreSQL nằm trên máy khác; trong container, localhost là chính container.
 
 ## 4. Chuẩn bị PostgreSQL trước khi chạy app

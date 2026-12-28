@@ -125,7 +125,8 @@ public class LearningLeaderboardController {
     @Operation(
         summary = "Tùy chọn của tôi",
         description = """
-            Tùy chọn gamification của chính người gọi: showOnLeaderboard (mặc định true).
+            Tùy chọn của chính người gọi: showOnLeaderboard và emailReminders (mặc định true).
+            - emailReminders = null khi hệ thống chưa bật email nhắc học.
             - Chỉ học viên (LEARNER, OWN); vai trò khác nhận 403. Không có cách đọc tùy chọn của người khác.
             """
     )
@@ -139,7 +140,10 @@ public class LearningLeaderboardController {
     @Operation(
         summary = "Đổi tùy chọn của tôi",
         description = """
-            Đặt showOnLeaderboard. Khi false:
+            Chỉ đổi trường có trong body, trường vắng giữ nguyên; body không có trường nào trả lỗi validation.
+            - emailReminders = false: không nhận email nhắc hạn tự động, vẫn nhận email do quản lý nhắc. Bật lại không
+              gửi bù các nhắc hạn đã qua. Hệ thống chưa bật email nhắc học thì trả lỗi validation.
+            Khi showOnLeaderboard = false:
             - người khác không còn thấy tên trên bảng xếp hạng cá nhân và hạng của họ khép lại, không có dòng "Ẩn danh";
             - chính học viên vẫn thấy hạng mình sẽ có nếu hiện;
             - XP của họ vẫn tính vào đơn vị trên bảng đơn vị.
@@ -148,7 +152,7 @@ public class LearningLeaderboardController {
     )
     public BaseResponse<LearningPointsViews.LearnerPreferences> updatePreferences(
         @Valid @RequestBody LearningRequests.LearnerPreferencesRequest request) {
-        return BaseResponse.ok(preferences.update(request.showOnLeaderboard()));
+        return BaseResponse.ok(preferences.update(request));
     }
 
     @GetMapping("/leaderboard/units")

@@ -64,6 +64,8 @@ public final class LearningPointsViews {
 
     /** Tùy chọn của học viên. showOnLeaderboard=false: tên bị ẩn khỏi bảng xếp hạng của người khác, XP vẫn tính vào đơn vị. */
     public record LearnerPreferences(
-        @Schema(description = "Hiện tên trên bảng xếp hạng của người khác; mặc định true.") boolean showOnLeaderboard) {
+        @Schema(description = "Hiện tên trên bảng xếp hạng của người khác; mặc định true.") boolean showOnLeaderboard,
+        @Schema(description = "Nhận email nhắc hạn tự động; mặc định true. null khi máy chủ tắt email nhắc học.")
+        Boolean emailReminders) {
     }
 }

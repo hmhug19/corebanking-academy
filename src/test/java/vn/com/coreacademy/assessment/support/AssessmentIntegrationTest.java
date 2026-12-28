@@ -42,7 +42,9 @@ import org.testcontainers.utility.MountableFile;
 @SpringBootTest
 @AutoConfigureMockMvc
 // The Trợ lý ngoài is on by default in application.yml; ITs run with it off unless they extend ExternalAssistantIT.
-@TestPropertySource(properties = "app.assistant.external.enabled=false")
+// Reminder emails stay off and point at this machine whatever MAIL_* the environment sets; email ITs start a fake server.
+@TestPropertySource(properties = {"app.assistant.external.enabled=false", "app.email-reminder.enabled=false",
+    "app.email-reminder.smtp.host=127.0.0.1", "app.email-reminder.poll-interval=1h"})
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @ExtendWith(AssessmentIntegrationTest.DatabaseAvailable.class)
 public abstract class AssessmentIntegrationTest {
