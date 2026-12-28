@@ -259,6 +259,8 @@ CREATE TABLE learning_hub.lesson_blocks (
     source_block_id bigint,
     video_chapters jsonb,
     transcript jsonb,
+    flow_model jsonb,
+    roleplay_model jsonb,
     allow_seeking boolean NOT NULL DEFAULT false,
     created_by varchar(20) NOT NULL,
     updated_by varchar(20) NOT NULL,
@@ -280,6 +282,8 @@ COMMENT ON COLUMN learning_hub.lesson_blocks.sort_no IS 'Thuộc tính sortNo; x
 COMMENT ON COLUMN learning_hub.lesson_blocks.source_block_id IS 'ID tham chiếu logic, không có FK; backend kiểm tra tồn tại và quyền.';
 COMMENT ON COLUMN learning_hub.lesson_blocks.video_chapters IS 'Mốc của khối video: mảng JSON [{"startSeconds": số giây, "title": tên mốc}], tối đa 50 mốc, startSeconds tăng dần; NULL khi không có mốc hoặc khối không phải video. Service kiểm tra, không có ràng buộc DB.';
 COMMENT ON COLUMN learning_hub.lesson_blocks.transcript IS 'Transcript của khối video: mảng JSON [{"startSeconds": số giây, "text": nội dung}], tối đa 2000 đoạn, startSeconds tăng dần; NULL khi không có transcript hoặc khối không phải video. Service kiểm tra, không có ràng buộc DB.';
+COMMENT ON COLUMN learning_hub.lesson_blocks.flow_model IS 'Mô phỏng luồng của khối flow: JSON {"version": 1, "objects": [{id, name, kind, x, z}], "steps": [{id, from, to, title, description}]}, tối đa 30 đối tượng và 100 bước; NULL với loại khối khác. Service kiểm tra, không có ràng buộc DB.';
+COMMENT ON COLUMN learning_hub.lesson_blocks.roleplay_model IS 'Kịch bản Nhập vai của khối flow, gồm cả đáp án: JSON {"version": 1, "key", "role", "context", "decisions": [{id, step, situation, prompt, options: [{id, label, target, right, consequence, why}]}]}, tối đa 30 quyết định; NULL khi khối chỉ để xem. Không bao giờ trả cho học viên. Service kiểm tra, không có ràng buộc DB.';
 COMMENT ON COLUMN learning_hub.lesson_blocks.allow_seeking IS 'Khối video cho phép người học tua tự do (mặc định false); luôn false với khối khác, service kiểm tra. Không đổi cách tính hoàn thành: chỉ đoạn đã phát được tính.';
 COMMENT ON COLUMN learning_hub.lesson_blocks.created_by IS 'Mã cán bộ tạo bản ghi.';
 COMMENT ON COLUMN learning_hub.lesson_blocks.updated_by IS 'Mã cán bộ cập nhật gần nhất.';
@@ -878,11 +882,13 @@ CREATE TABLE learning_hub.gamification_config_versions (
     first_try_threshold_percent integer NOT NULL,
     community_xp integer NOT NULL,
     community_daily_cap integer NOT NULL,
+    roleplay_xp integer NOT NULL DEFAULT 0,
     created_by varchar(20),
     create_time timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_gamification_config_versions_no UNIQUE (version_no),
     CONSTRAINT ck_gamification_config_versions_xp CHECK (lesson_xp >= 0 AND quiz_pass_xp >= 0
         AND first_try_bonus_xp >= 0 AND community_xp >= 0 AND community_daily_cap >= 0),
+    CONSTRAINT ck_gamification_config_versions_roleplay_xp CHECK (roleplay_xp >= 0),
     CONSTRAINT ck_gamification_config_versions_threshold CHECK (first_try_threshold_percent BETWEEN 0 AND 100)
 );
 COMMENT ON TABLE learning_hub.gamification_config_versions IS 'Phiên bản cấu hình XP; bất biến, mỗi lần lưu thêm một dòng mới và áp dụng từ lúc lưu. Phiên bản 1 do backend tạo từ app.learning.points.* khi chưa có dòng nào.';
@@ -894,6 +900,7 @@ COMMENT ON COLUMN learning_hub.gamification_config_versions.first_try_bonus_xp I
 COMMENT ON COLUMN learning_hub.gamification_config_versions.first_try_threshold_percent IS 'Ngưỡng điểm % của thưởng đạt ngay lần đầu.';
 COMMENT ON COLUMN learning_hub.gamification_config_versions.community_xp IS 'XP cho mỗi đóng góp hữu ích trong cộng đồng.';
 COMMENT ON COLUMN learning_hub.gamification_config_versions.community_daily_cap IS 'XP cộng đồng tối đa mỗi người mỗi ngày (Asia/Ho_Chi_Minh).';
+COMMENT ON COLUMN learning_hub.gamification_config_versions.roleplay_xp IS 'XP khi giải hết quyết định của một Kịch bản Nhập vai, một lần mỗi khóa và Kịch bản; 0 là không cộng.';
 COMMENT ON COLUMN learning_hub.gamification_config_versions.created_by IS 'Mã cán bộ lưu phiên bản; null với phiên bản gieo từ cấu hình ứng dụng.';
 COMMENT ON COLUMN learning_hub.gamification_config_versions.create_time IS 'DB sinh thời điểm lưu phiên bản.';
 
@@ -909,7 +916,7 @@ CREATE TABLE learning_hub.xp_ledger (
     create_time timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_xp_ledger_source UNIQUE (user_id, source_kind, source_ref),
     CONSTRAINT ck_xp_ledger_kind CHECK (source_kind IN ('LESSON', 'QUIZ_PASS', 'QUIZ_FIRST_TRY_BONUS', 'COURSE',
-        'COMMUNITY', 'ADJUSTMENT')),
+        'COMMUNITY', 'ADJUSTMENT', 'ROLEPLAY')),
     CONSTRAINT ck_xp_ledger_amount CHECK (amount >= 0 OR source_kind = 'ADJUSTMENT')
 );
 COMMENT ON TABLE learning_hub.xp_ledger IS 'Sổ ghi XP chỉ cộng thêm: mỗi dòng một lần nhận XP. Trigger chặn UPDATE và DELETE; sửa sai bằng dòng ADJUSTMENT. Khóa duy nhất (user, loại nguồn, mã nguồn) làm việc ghi idempotent.';
@@ -917,8 +924,8 @@ COMMENT ON COLUMN learning_hub.xp_ledger.entry_id IS 'ID tự tăng của dòng.
 COMMENT ON COLUMN learning_hub.xp_ledger.user_id IS 'Mã cán bộ người học (users.user_id, ID logic không FK).';
 COMMENT ON COLUMN learning_hub.xp_ledger.amount IS 'Số XP; chỉ ADJUSTMENT được âm.';
 COMMENT ON COLUMN learning_hub.xp_ledger.occurred_at IS 'Thời điểm sự kiện sinh XP; bảng xếp hạng theo kỳ tính theo cột này (Asia/Ho_Chi_Minh).';
-COMMENT ON COLUMN learning_hub.xp_ledger.source_kind IS 'LESSON | QUIZ_PASS | QUIZ_FIRST_TRY_BONUS | COURSE | COMMUNITY | ADJUSTMENT.';
-COMMENT ON COLUMN learning_hub.xp_ledger.source_ref IS 'Mã thực thể nguồn: bài học gốc, đề, khóa, đóng góp hoặc mã điều chỉnh.';
+COMMENT ON COLUMN learning_hub.xp_ledger.source_kind IS 'LESSON | QUIZ_PASS | QUIZ_FIRST_TRY_BONUS | COURSE | COMMUNITY | ADJUSTMENT | ROLEPLAY.';
+COMMENT ON COLUMN learning_hub.xp_ledger.source_ref IS 'Mã thực thể nguồn: bài học gốc, đề, khóa, đóng góp, mã điều chỉnh hoặc khóa:mã Kịch bản.';
 COMMENT ON COLUMN learning_hub.xp_ledger.config_version_id IS 'Phiên bản cấu hình dùng lúc ghi (ID logic không FK).';
 COMMENT ON COLUMN learning_hub.xp_ledger.reason IS 'Lý do, bắt buộc với ADJUSTMENT.';
 COMMENT ON COLUMN learning_hub.xp_ledger.create_time IS 'DB sinh thời điểm ghi dòng.';

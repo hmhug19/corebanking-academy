@@ -567,7 +567,7 @@ có điểm và được gọi `/points`. Các API đọc bảng xếp hạng c�
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/me/learning/points` | `MyPoints { total, parts { lessons, quizzes, firstTryBonus, courses }, streakDays }` của caller |
+| GET `/me/learning/points` | `MyPoints { total, parts { lessons, quizzes, firstTryBonus, courses, community, adjustments, roleplay }, streakDays }` của caller |
 | GET `/me/learning/leaderboard?scope=team\|org\|all&period=week\|month\|all&offset` | `Leaderboard { period, offset, from, to, top, me, above, gapToAbove }`; `scope` mặc định `org`, `period` mặc định `month`, `offset` mặc định 0 (lùi về tuần/tháng trước, bỏ qua khi `period=all`); không phân trang, không tổng số người |
 | GET `/me/learning/leaderboard/units?period=week\|month\|all&offset` | `UnitLeaderboard { period, offset, from, to, top, myUnit, myUnitTooSmall }`; `UnitRow { rank, orgId, unitName, averageXp, participationPercent, mine }`. Chỉ đơn vị từ 5 học viên được xếp hạng; `averageXp` = XP trung bình mỗi học viên có XP trong kỳ, `participationPercent` = % học viên có ít nhất một ngày học đủ điều kiện; top 10 + đơn vị của người gọi, không trả các hạng cuối; `myUnit` null và `myUnitTooSmall` true khi đơn vị chưa đủ 5 học viên; đồng điểm chung hạng |
 | GET `/me/learning/preferences` | `LearnerPreferences { showOnLeaderboard }` của chính người gọi, mặc định `true`; chỉ học viên |
@@ -651,7 +651,7 @@ theo người, cả trên màn hình lẫn CSV (CSV dựng từ chính `ImpactRe
   cấp tính vào cấp 1), `optOut` (số người tắt hiển thị tên trên số học viên, không phụ thuộc kỳ).
 - Tối đa 5.000 học viên (`LEARNING-LEADERBOARD_TOO_LARGE`), giống bảng xếp hạng.
 
-Bốn nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.learning.points.*`, biến môi trường `APP_LEARNING_POINTS_LESSON`,
+Các nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.learning.points.*`, biến môi trường `APP_LEARNING_POINTS_LESSON`,
 `_QUIZ_PASS`; từ đó trọng số nằm ở `gamification_config_versions` và đổi trọng số chỉ áp dụng từ lúc đổi, không đổi XP cũ):
 
 | Phần | Nguồn | Trọng số mặc định |
@@ -660,6 +660,11 @@ Bốn nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.lea
 | `quizzes` | `QUIZ_PASS`: mỗi đề đạt một lần | 30 / đề |
 | `firstTryBonus` | `QUIZ_FIRST_TRY_BONUS`: đề đạt ngay lượt 1 với điểm từ ngưỡng | 20 / đề, ngưỡng 90% |
 | `courses` | `COURSE`: thưởng của khóa khi hoàn thành, một lần mỗi khóa | theo khóa |
+| `roleplay` | `ROLEPLAY`: giải hết quyết định của một Kịch bản Nhập vai, một lần mỗi khóa và Kịch bản (chơi lại, học lại ở phiên bản khác không cộng thêm; khóa sao chép tính riêng) | 0 (không cộng) |
+
+Quản trị hệ thống đặt trọng số nhập vai ở `roleplayXp` của `POST /admin/learning/gamification/config` (0-10000); bỏ trống là
+giữ số đang áp dụng. Đặt trọng số sau khi học viên đã chơi xong thì lần chơi lại tới hết đầu tiên mới cộng. Schema:
+`docs/sql/upgrade/2026-12-28-roleplay-xp.sql`, chạy **trước khi triển khai backend**.
 
 Chuỗi ngày học không còn cộng XP. `streakDays` là chuỗi hiện tại theo ngày làm việc (xem `/me/learning/streak`), chỉ để hiển thị.
 Lịch sử trước khi có sổ được chuyển bằng `docs/sql/upgrade/2026-11-07-xp-ledger-backfill.sql` (chạy lại không ghi hai lần).
@@ -774,6 +779,91 @@ Lưu ý khi tích hợp:
 - Bản nháp mới nhân bản từ bản đã xuất bản giữ nguyên hai danh sách.
 - Schema: `docs/sql/upgrade/2026-11-03-lesson-player-modes.sql` phải chạy trên DB đã có dữ liệu **trước khi triển khai
   backend** (`ddl-auto=validate` từ chối khởi động nếu thiếu cột); xem [SQL README](../sql/README.md#nâng-cấp-schema-upgrade).
+
+### Mô phỏng luồng (khối `flow`)
+
+Khối `flow` mô hình hóa một quy trình nghiệp vụ: các **Đối tượng** (khách hàng, kênh, hệ thống…) đặt trên sàn lưới và các
+**Bước chuyển** theo thứ tự phát, mỗi bước là một Đối tượng chuyển cho Đối tượng khác hoặc tự xử lý. Tài liệu đi cùng khối
+trong lưu cây khóa (PUT `/api/v1/courses/{courseId}/revisions/{revisionId}`) ở trường `flow`, và trả về trong
+`LessonBlockView.flow` ở mọi nơi có khối. Khối khác loại trả `flow: null`.
+
+```json
+{ "version": 1,
+  "objects": [{ "id": "core", "name": "Core Banking", "kind": "system", "x": 3, "z": 0 }],
+  "steps":   [{ "id": "s1", "from": "kh", "to": "core", "title": "Gửi lệnh", "description": null }] }
+```
+
+Quy tắc (vi phạm là `CORE-VALIDATION_FAILED`, `errors[0].field` theo đường dẫn, ví dụ `flow.objects[1].kind`):
+
+- `flow` bắt buộc với khối `flow` và bị từ chối ở khối khác; khối `flow` không mang `steps` (của khối process) hay tài nguyên.
+- `version` = 1. Tối đa 30 đối tượng (`flow.objects`) và 100 bước (`flow.steps`).
+- `id`: 1-20 ký tự `[a-z0-9_-]`, không trùng trong danh sách của nó.
+- `kind`: `customer`, `staff`, `channel`, `system`, `database`, `queue`, `gateway`, `document`, `external`, `decision`.
+- `name` 1-60 ký tự, `title` 1-255 ký tự, `description` tối đa 2000 ký tự hoặc `null`; cắt khoảng trắng, mô tả rỗng thành `null`.
+- `x`, `z`: số nguyên -40..40; hai đối tượng không cùng ô.
+- `from` là một đối tượng có sẵn; `to` là đối tượng khác `from`, hoặc `null` khi đối tượng tự xử lý.
+- Không có thực thể liên kết: đường nối giữa hai đối tượng suy ra từ các bước.
+
+Lưu nháp chấp nhận khối `flow` chưa có bước; xuất bản từ chối (`LEARNING-NOT_PUBLISHABLE`) như khối process rỗng. Bản
+nháp mới và bản sao khóa giữ nguyên tài liệu. Khi index, văn bản của khối là các bước theo thứ tự, mỗi bước một dòng
+`n. tiêu đề (từ → tới | tự xử lý): mô tả`. Trợ lý không tạo khối `flow`. Schema: cột `lesson_blocks.flow_model` (jsonb),
+chạy `docs/sql/upgrade/2026-11-30-flow-model.sql` **trước khi triển khai backend**.
+
+### Nhập vai (Kịch bản của khối `flow`)
+
+Khối `flow` có thể kèm một **Kịch bản** để học viên nhập vai một Đối tượng và tự quyết định. Kịch bản đi trong lưu cây khóa ở
+trường `roleplay` của khối và chứa **đáp án**, nên chỉ có ở cây khóa của người soạn (`GET /api/v1/courses/{courseId}` và các
+lời gọi trả cây nháp). Mọi response cho học viên có `roleplay: null` và cờ `hasRoleplay`; văn bản index và văn bản trợ lý đọc
+cũng không có Kịch bản. Khối không có Kịch bản trả `hasRoleplay: false`.
+
+```json
+{ "version": 1, "key": "3f0c…", "role": "core", "context": "Khách chuyển 50 triệu…",
+  "decisions": [{ "id": "d1", "step": "s4",
+    "situation": { "title": "NAPAS không phản hồi", "text": "Hết thời gian chờ…" },
+    "prompt": "Bạn làm gì tiếp?",
+    "options": [{ "id": "o1", "label": "Gửi lại lệnh", "target": "napas", "right": false,
+                  "consequence": "Tiền chuyển hai lần.", "why": "Hết thời gian chờ không có nghĩa là thất bại." }] }] }
+```
+
+Quy tắc khi lưu nháp (vi phạm là `CORE-VALIDATION_FAILED`, ví dụ `roleplay.decisions[0].options[1].label`):
+
+- Chỉ khối `flow` có `roleplay`; bỏ trống hoặc `null` là khối chỉ để xem.
+- `key`: 8-40 ký tự `[a-z0-9-]`, trình soạn sinh một lần và giữ nguyên; không trùng trong một khóa. Mã khối đổi sau mỗi lần
+  lưu nên kết quả và XP nhận diện Kịch bản bằng mã khóa học cùng `key`.
+- Tối đa 30 quyết định, mỗi bước chuyển tối đa một; mỗi quyết định tối đa 5 lựa chọn và một đáp án đúng.
+- `context`, `consequence`, `why`, `situation.text` tối đa 1000 ký tự; `prompt` 300; `label` 200; `situation.title` 120.
+- `target` là Đối tượng nhận việc, `null` là Vai tự xử lý.
+- Kịch bản viết dở (thiếu chữ, chưa chọn Vai, chưa có đáp án, trỏ tới bước đã xóa) vẫn lưu nháp được.
+
+Khi xuất bản, mỗi Kịch bản còn phải có: Vai còn trong luồng và bối cảnh; ít nhất một quyết định, mỗi quyết định ở một bước
+còn tồn tại; Tình huống đủ tên và nội dung, bắt buộc khi bước không do Vai thực hiện; 2-5 lựa chọn đủ tên, hậu quả, giải
+thích và nơi nhận còn tồn tại; đúng một đáp án đúng. Thiếu thì trả `LEARNING-NOT_PUBLISHABLE` với **mọi lỗi** trong
+`errors`, ví dụ `chapters[0].lessons[2].blocks[1].roleplay.decisions[0].options`: "Bài “Chuyển tiền”, khối “Chuyển tiền qua
+NAPAS”: quyết định ở bước 5 chưa có đáp án đúng." Bước kiểm tra trước khi xuất bản của trợ lý soạn khóa dùng cùng luật.
+
+Học viên đang học khóa chơi qua hai lời gọi, dưới bài và khối của phiên bản đang học (ngoài ra là `LEARNING-NOT_FOUND`;
+nguồn giao hoặc khóa không còn hiệu lực là `LEARNING-NOT_AVAILABLE` như khi mở bài):
+
+- `GET /api/v1/me/lessons/{lessonId}/blocks/{blockId}/roleplay`: `role`, `context` và `decisions` (`id`, `step`, `situation`,
+  `prompt`, `options` chỉ gồm `id`, `label`, `target`). Không có gì cho biết lựa chọn đúng.
+- `POST …/roleplay/answers` với `{ "decisionId": "d1", "optionId": "o1" }` → `{ "right", "consequence", "why", "finished" }` của
+  đúng lựa chọn đã gửi; chọn sai không nói lựa chọn nào đúng. `finished` là `true` khi mọi quyết định đã được giải trong
+  lần học này. Gửi lại an toàn: bảng `roleplay_answers` giữ lựa chọn đầu tiên của mỗi lần học, Kịch bản và quyết định.
+  Server không bắt buộc thứ tự quyết định.
+
+Người có quyền sửa khóa xem kết quả ở `GET /api/v1/courses/{courseId}/roleplays/{key}/results` (người khác 403
+`CORE-ACCESS_DENIED`) → `{ "decisions": [{ "decisionId", "answered", "rightFirstPercent", "commonWrong": { "optionId",
+"people" } | null }] }`. Gộp mọi phiên bản của khóa, mỗi người tính một lần theo câu trả lời đầu tiên; quyết định chưa ai trả
+lời không có dòng. Không có tên hay mã học viên. `optionId` có thể đã bị xóa khỏi Kịch bản: giao diện ghi "Lựa chọn đã bỏ".
+
+Khối `flow` có Kịch bản đặt được `completionMode: "roleplay"` (mặc định vẫn là `manual`): câu trả lời giải xong quyết định
+cuối cùng đưa khối lên 100% rồi tính lại bài và khóa trong cùng transaction, nên client đọc lại enrollment khi nhận
+`finished: true`. Khối như vậy không nhận "đánh dấu hoàn thành": `COMPLETE` vẫn được ACK nhưng không làm khối xong. Mode này
+trên loại khối khác bị từ chối khi lưu; đặt mode mà không có Kịch bản thì bị từ chối khi xuất bản. Giá trị mới không cần
+script SQL.
+
+Bản nháp mới và bản sao khóa giữ nguyên Kịch bản, kể cả `key`. Schema: cột `lesson_blocks.roleplay_model` (jsonb), chạy
+`docs/sql/upgrade/2026-12-28-flow-roleplay.sql` rồi `2026-12-28-roleplay-answers.sql` **trước khi triển khai backend**.
 
 ### Cho phép tua video (`allowSeeking`)
 

@@ -15,6 +15,10 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import vn.com.coreacademy.knowledge.entity.DocumentScope;
+import vn.com.coreacademy.learning.constants.LearningCodes.BlockType;
+import vn.com.coreacademy.learning.mapper.FlowModelJson;
+import vn.com.coreacademy.learning.mapper.RoleplayModelJson;
+import vn.com.coreacademy.learning.service.RoleplayPublishRules;
 
 /**
  * The drafting sessions and their steps. A step in {@code proposing} with no {@code claimed_at} waits for the worker;
@@ -80,8 +84,11 @@ public class CourseDraftingRepository {
     public record LessonSnapshot(String lessonType, Long quizId, Long scormPackageId, List<BlockSnapshot> blocks) {
     }
 
-    /** A block with what makes it complete: its text, its process steps and its files. */
-    public record BlockSnapshot(String blockType, String body, int steps, int assets) {
+    /**
+     * A block with what makes it complete: its text, its process or flow steps, its files, and whether its Kịch bản
+     * still misses something ({@link RoleplayPublishRules}); a block without one misses nothing.
+     */
+    public record BlockSnapshot(String blockType, String body, int steps, int assets, boolean scenarioIncomplete) {
     }
 
     private static final RowMapper<SessionRow> SESSION = (rs, row) -> new SessionRow(rs.getLong("session_id"),
@@ -717,16 +724,23 @@ public class CourseDraftingRepository {
         Map<Long, List<BlockSnapshot>> blocks = new HashMap<>();
         jdbc.query("""
             SELECT b.lesson_id, b.block_type, b.body,
-                   (SELECT count(*) FROM learning_hub.process_steps s WHERE s.block_id = b.block_id),
-                   (SELECT count(*) FROM learning_hub.block_assets a WHERE a.block_id = b.block_id)
+                   CASE WHEN b.block_type = :flowType
+                        THEN CASE WHEN jsonb_typeof(b.flow_model -> 'steps') = 'array'
+                                  THEN jsonb_array_length(b.flow_model -> 'steps') ELSE 0 END
+                        ELSE (SELECT count(*) FROM learning_hub.process_steps s WHERE s.block_id = b.block_id) END,
+                   (SELECT count(*) FROM learning_hub.block_assets a WHERE a.block_id = b.block_id),
+                   CASE WHEN b.roleplay_model IS NOT NULL THEN b.flow_model::text END, b.roleplay_model::text,
+                   b.completion_mode
               FROM learning_hub.lesson_blocks b
               JOIN learning_hub.course_lessons l ON l.lesson_id = b.lesson_id
               JOIN learning_hub.course_chapters c ON c.chapter_id = l.chapter_id
              WHERE c.revision_id = :revision
              ORDER BY b.sort_no, b.block_id
-            """, revision, (RowCallbackHandler) rs -> blocks
+            """, Map.of("revision", revisionId, "flowType", BlockType.FLOW), (RowCallbackHandler) rs -> blocks
             .computeIfAbsent(rs.getLong(1), id -> new ArrayList<>())
-            .add(new BlockSnapshot(rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5))));
+            .add(new BlockSnapshot(rs.getString(2), rs.getString(3), rs.getInt(4), rs.getInt(5),
+                !RoleplayPublishRules.problems(rs.getString(8), FlowModelJson.parse(rs.getString(6)),
+                    RoleplayModelJson.parse(rs.getString(7))).isEmpty())));
         List<LessonSnapshot> lessons = jdbc.query("""
             SELECT l.lesson_id, l.lesson_type, l.quiz_id, l.scorm_package_id
               FROM learning_hub.course_lessons l

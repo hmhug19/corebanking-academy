@@ -152,8 +152,9 @@ public final class LearningCodes {
         public static final String PROCESS = "process";
         public static final String IMAGE = "image";
         public static final String ATTACHMENT = "attachment";
+        public static final String FLOW = "flow";
         public static final String PATTERN = VIDEO + "|" + PDF + "|" + TEXT + "|" + PROCESS + "|" + IMAGE + "|" +
-            ATTACHMENT;
+            ATTACHMENT + "|" + FLOW;
 
         private BlockType() {
         }
@@ -174,7 +175,10 @@ public final class LearningCodes {
         public static final String VIDEO_COVERAGE = "video_coverage";
         public static final String PDF_END = "pdf_end";
         public static final String OPEN = "open";
-        public static final String PATTERN = MANUAL + "|" + VIDEO_COVERAGE + "|" + PDF_END + "|" + OPEN;
+        /** Chỉ cho khối flow có Kịch bản: xong khi học viên giải hết quyết định, không nhận "đánh dấu hoàn thành". */
+        public static final String ROLEPLAY = "roleplay";
+        public static final String PATTERN =
+            MANUAL + "|" + VIDEO_COVERAGE + "|" + PDF_END + "|" + OPEN + "|" + ROLEPLAY;
 
         private CompletionMode() {
         }
@@ -404,6 +408,7 @@ public final class LearningCodes {
         public static final String COURSE = "COURSE";
         public static final String COMMUNITY = "COMMUNITY";
         public static final String ADJUSTMENT = "ADJUSTMENT";
+        public static final String ROLEPLAY = "ROLEPLAY";
 
         private XpSource() {
         }

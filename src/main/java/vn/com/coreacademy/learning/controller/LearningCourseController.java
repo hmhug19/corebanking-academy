@@ -3,6 +3,7 @@ package vn.com.coreacademy.learning.controller;
 import java.util.List;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,9 +27,11 @@ import vn.com.coreacademy.common.web.StandardApiErrors;
 import vn.com.coreacademy.learning.dto.LearningDetails;
 import vn.com.coreacademy.learning.dto.LearningRequests;
 import vn.com.coreacademy.learning.dto.LearningViews;
+import vn.com.coreacademy.learning.dto.RoleplayResults;
 import vn.com.coreacademy.learning.service.LearningAssignmentService;
 import vn.com.coreacademy.learning.service.LearningContentService;
 import vn.com.coreacademy.learning.service.LearningPublishService;
+import vn.com.coreacademy.learning.service.RoleplayResultsService;
 
 @RestController
 @RequestMapping(value = "/api/v1/courses", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -40,6 +43,7 @@ public class LearningCourseController {
     private final LearningContentService content;
     private final LearningPublishService publisher;
     private final LearningAssignmentService assignments;
+    private final RoleplayResultsService roleplayResults;
 
     @PostMapping
     @ApiResponse(responseCode = "200",
@@ -67,6 +71,22 @@ public class LearningCourseController {
     public BaseResponse<LearningDetails.CourseDetail> get(@PathVariable @Positive Long courseId,
                                                           @RequestParam(required = false) @Positive Long revisionId) {
         return BaseResponse.ok(content.get(courseId, revisionId));
+    }
+
+    @GetMapping("/{courseId}/roleplays/{key}/results")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Kết quả Nhập vai của một Kịch bản",
+        description = """
+            Chỉ người có quyền sửa khóa. Số tổng theo quyết định, gộp mọi phiên bản, không có tên hay mã học viên.
+            - Mỗi người tính một lần theo câu trả lời đầu tiên.
+            - Quyết định chưa ai trả lời không có trong danh sách.
+            """
+    )
+    public BaseResponse<RoleplayResults> roleplayResults(
+        @PathVariable @Positive Long courseId, @PathVariable @Pattern(regexp = "[a-z0-9-]{8,40}") String key) {
+        return BaseResponse.ok(roleplayResults.results(courseId, key));
     }
 
     @PutMapping("/{courseId}/revisions/{revisionId}")

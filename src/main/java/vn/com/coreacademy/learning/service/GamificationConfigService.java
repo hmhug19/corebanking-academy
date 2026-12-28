@@ -74,11 +74,13 @@ public class GamificationConfigService {
     public ConfigVersionView save(SaveConfig request) {
         Actor actor = requireSystemAdmin();
         List<LevelStep> ladder = ladderOf(request.levels());
-        ledger.currentConfig();
+        GamificationConfig current = ledger.currentConfig();
+        // Giao diện cũ chưa biết trọng số này nên không gửi; lưu từ đó không được đưa nó về 0.
+        int roleplayXp = request.roleplayXp() == null ? current.roleplayXp() : request.roleplayXp();
         levels.refreshAll();
         GamificationConfig saved = configs.insertConfig(request.lessonXp(), request.quizPassXp(),
             request.firstTryBonusXp(), request.firstTryThresholdPercent(), request.communityXp(),
-            request.communityDailyCap(), actor.person().id());
+            request.communityDailyCap(), roleplayXp, actor.person().id());
         levelRepository.seedLadder(saved.versionId(), ladder);
         Map<String, Object> changes = new LinkedHashMap<>();
         changes.put("versionNo", saved.versionNo());
@@ -88,6 +90,7 @@ public class GamificationConfigService {
         changes.put("firstTryThresholdPercent", saved.firstTryThresholdPercent());
         changes.put("communityXp", saved.communityXp());
         changes.put("communityDailyCap", saved.communityDailyCap());
+        changes.put("roleplayXp", saved.roleplayXp());
         changes.put("levels", ladder.stream().map(step -> step.name() + ":" + step.minXp()).toList());
         audit.record(actor.person().id(), "GAMIFICATION_CONFIG_SAVED", "gamification_config",
             String.valueOf(saved.versionNo()), null, changes);
@@ -138,7 +141,7 @@ public class GamificationConfigService {
     private ConfigVersionView view(GamificationConfig config, String author, java.time.Instant at, boolean current) {
         return new ConfigVersionView(config.versionNo(), config.lessonXp(), config.quizPassXp(),
             config.firstTryBonusXp(), config.firstTryThresholdPercent(), config.communityXp(),
-            config.communityDailyCap(), levels.ladderOf(config), author, at, current);
+            config.communityDailyCap(), config.roleplayXp(), levels.ladderOf(config), author, at, current);
     }
 
     /** Bậc đầu bằng 0, các bậc tăng dần ngặt, tên không rỗng; số cấp theo thứ tự từ 1. */

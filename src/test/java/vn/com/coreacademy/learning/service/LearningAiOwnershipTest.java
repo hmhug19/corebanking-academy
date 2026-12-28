@@ -3,12 +3,14 @@ package vn.com.coreacademy.learning.service;
 import java.math.BigDecimal;
 import java.util.List;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.learning.dto.LearningRequests.BlockInput;
 import vn.com.coreacademy.learning.dto.LearningRequests.ChapterInput;
 import vn.com.coreacademy.learning.dto.LearningRequests.DraftContent;
 import vn.com.coreacademy.learning.dto.LearningRequests.LessonInput;
+import vn.com.coreacademy.learning.dto.RoleplayModel;
 import vn.com.coreacademy.learning.entity.CourseChapter;
 import vn.com.coreacademy.learning.entity.CourseLesson;
 import vn.com.coreacademy.learning.entity.LessonBlock;
@@ -134,6 +136,35 @@ class LearningAiOwnershipTest {
 
         assertThat(one.getAiState()).isEqualTo("user_edited");
         assertThat(two.getAiState()).isEqualTo("written");
+    }
+
+    private static RoleplayModel roleplay(String context) {
+        return new RoleplayModel(1, "kich-ban-1", "core", context, List.of());
+    }
+
+    @Test
+    void editingOnlyTheScenarioOfAFlowBlockMakesTheLessonUserEdited() throws Exception {
+        assertThat(stateAfterSavingScenario("Bối cảnh mới")).isEqualTo("user_edited");
+        assertThat(stateAfterSavingScenario("Bối cảnh cũ")).isEqualTo("written");
+    }
+
+    private String stateAfterSavingScenario(String context) throws Exception {
+        LessonBlock stored = block(11, null);
+        // khóa theo thứ tự jsonb trả về, khác thứ tự của record
+        stored.setRoleplayModel(new ObjectMapper().readTree("""
+            {"key": "kich-ban-1", "role": "core", "context": "Bối cảnh cũ", "version": 1, "decisions": []}
+            """));
+        CourseLesson one = lesson(11, 1, "Bài 1", "written");
+        course(one);
+        when(repository.blocks(REVISION)).thenReturn(List.of(stored));
+        var before = ownership.snapshot(REVISION);
+        BlockInput saved = new BlockInput("text", "Nội dung", null, null, "manual", null, true, List.of(), List.of(),
+            null, null, false, null, roleplay(context));
+
+        ownership.reconcile(REVISION, before, content(new ChapterInput("Chương 1",
+            List.of(lessonInput("Bài 1", saved)))));
+
+        return one.getAiState();
     }
 
     @Test
