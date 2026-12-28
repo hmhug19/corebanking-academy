@@ -408,6 +408,7 @@ public final class LearningCodes {
         public static final String COURSE = "COURSE";
         public static final String COMMUNITY = "COMMUNITY";
         public static final String ADJUSTMENT = "ADJUSTMENT";
+        public static final String ROLEPLAY = "ROLEPLAY";
 
         private XpSource() {
         }

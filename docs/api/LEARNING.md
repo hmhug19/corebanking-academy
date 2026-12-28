@@ -567,7 +567,7 @@ có điểm và được gọi `/points`. Các API đọc bảng xếp hạng c�
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/me/learning/points` | `MyPoints { total, parts { lessons, quizzes, firstTryBonus, courses }, streakDays }` của caller |
+| GET `/me/learning/points` | `MyPoints { total, parts { lessons, quizzes, firstTryBonus, courses, community, adjustments, roleplay }, streakDays }` của caller |
 | GET `/me/learning/leaderboard?scope=team\|org\|all&period=week\|month\|all&offset` | `Leaderboard { period, offset, from, to, top, me, above, gapToAbove }`; `scope` mặc định `org`, `period` mặc định `month`, `offset` mặc định 0 (lùi về tuần/tháng trước, bỏ qua khi `period=all`); không phân trang, không tổng số người |
 | GET `/me/learning/leaderboard/units?period=week\|month\|all&offset` | `UnitLeaderboard { period, offset, from, to, top, myUnit, myUnitTooSmall }`; `UnitRow { rank, orgId, unitName, averageXp, participationPercent, mine }`. Chỉ đơn vị từ 5 học viên được xếp hạng; `averageXp` = XP trung bình mỗi học viên có XP trong kỳ, `participationPercent` = % học viên có ít nhất một ngày học đủ điều kiện; top 10 + đơn vị của người gọi, không trả các hạng cuối; `myUnit` null và `myUnitTooSmall` true khi đơn vị chưa đủ 5 học viên; đồng điểm chung hạng |
 | GET `/me/learning/preferences` | `LearnerPreferences { showOnLeaderboard }` của chính người gọi, mặc định `true`; chỉ học viên |
@@ -651,7 +651,7 @@ theo người, cả trên màn hình lẫn CSV (CSV dựng từ chính `ImpactRe
   cấp tính vào cấp 1), `optOut` (số người tắt hiển thị tên trên số học viên, không phụ thuộc kỳ).
 - Tối đa 5.000 học viên (`LEARNING-LEADERBOARD_TOO_LARGE`), giống bảng xếp hạng.
 
-Bốn nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.learning.points.*`, biến môi trường `APP_LEARNING_POINTS_LESSON`,
+Các nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.learning.points.*`, biến môi trường `APP_LEARNING_POINTS_LESSON`,
 `_QUIZ_PASS`; từ đó trọng số nằm ở `gamification_config_versions` và đổi trọng số chỉ áp dụng từ lúc đổi, không đổi XP cũ):
 
 | Phần | Nguồn | Trọng số mặc định |
@@ -660,6 +660,11 @@ Bốn nguồn XP và trọng số (phiên bản cấu hình 1 gieo từ `app.lea
 | `quizzes` | `QUIZ_PASS`: mỗi đề đạt một lần | 30 / đề |
 | `firstTryBonus` | `QUIZ_FIRST_TRY_BONUS`: đề đạt ngay lượt 1 với điểm từ ngưỡng | 20 / đề, ngưỡng 90% |
 | `courses` | `COURSE`: thưởng của khóa khi hoàn thành, một lần mỗi khóa | theo khóa |
+| `roleplay` | `ROLEPLAY`: giải hết quyết định của một Kịch bản Nhập vai, một lần mỗi khóa và Kịch bản (chơi lại, học lại ở phiên bản khác không cộng thêm; khóa sao chép tính riêng) | 0 (không cộng) |
+
+Quản trị hệ thống đặt trọng số nhập vai ở `roleplayXp` của `POST /admin/learning/gamification/config` (0-10000); bỏ trống là
+giữ số đang áp dụng. Đặt trọng số sau khi học viên đã chơi xong thì lần chơi lại tới hết đầu tiên mới cộng. Schema:
+`docs/sql/upgrade/2026-12-28-roleplay-xp.sql`, chạy **trước khi triển khai backend**.
 
 Chuỗi ngày học không còn cộng XP. `streakDays` là chuỗi hiện tại theo ngày làm việc (xem `/me/learning/streak`), chỉ để hiển thị.
 Lịch sử trước khi có sổ được chuyển bằng `docs/sql/upgrade/2026-11-07-xp-ledger-backfill.sql` (chạy lại không ghi hai lần).

@@ -1,5 +1,6 @@
 package vn.com.coreacademy.learning.service;
 
+import java.time.Instant;
 import java.util.List;
 
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class RoleplayPlayService {
     private final LearningAssessmentAccess access;
     private final RoleplayAnswerRepository answers;
     private final LearningProgressService progress;
+    private final XpLedgerService xp;
 
     /** Người chơi cùng Kịch bản của khối trong phiên bản họ đang học. */
     private record Session(StudyingLearner learner, long courseId, RoleplayModel roleplay) {
@@ -62,6 +64,7 @@ public class RoleplayPlayService {
         boolean finished = answers.solved(enrollmentId, roleplay.key(), ids) == ids.size();
         if (finished) {
             progress.completeRoleplayBlock(session.learner().userId(), enrollmentId, blockId);
+            xp.roleplayFinished(session.learner().userId(), session.courseId(), roleplay.key(), Instant.now());
         }
 
         return new AnswerView(option.right(), option.consequence(), option.why(), finished);

@@ -72,6 +72,15 @@ public class XpLedgerService {
     }
 
     /**
+     * Học viên giải hết quyết định của một Kịch bản. Mã khối đổi sau mỗi lần lưu nên nguồn là khóa cùng key của Kịch bản:
+     * chơi lại hay học lại ở phiên bản khác không cộng thêm, còn khóa sao chép là nguồn riêng.
+     */
+    public void roleplayFinished(String userId, long courseId, String roleplayKey, Instant at) {
+        GamificationConfig config = currentConfig();
+        append(userId, config.roleplayXp(), at, XpSource.ROLEPLAY, courseId + ":" + roleplayKey, config);
+    }
+
+    /**
      * Đóng góp cộng đồng được chấp nhận hoặc hữu ích của một nội dung (hoặc mọi nội dung khi contentId null): mỗi
      * đóng góp một dòng với XP cộng đồng của phiên bản đang áp dụng, mỗi người tối đa trần ngày.
      */

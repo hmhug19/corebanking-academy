@@ -177,9 +177,13 @@ final class RoleplayFixtures {
     }
 
     void assign(Draft draft, String learner) {
+        assign(draft, learner, "continue");
+    }
+
+    void assign(Draft draft, String learner, String mode) {
         Map<String, Object> body = map("revisionId", draft.revisionId, "assigningOrgId", draft.orgId,
             "title", "Đợt kiểm thử", "startAt", "2020-01-01T00:00:00Z", "dueAt", "2099-12-31T16:59:59Z",
-            "requirement", "mandatory", "enrollmentMode", "continue", "reminderEnabled", false,
+            "requirement", "mandatory", "enrollmentMode", mode, "reminderEnabled", false,
             "reminderDaysBefore", 0, "idempotencyKey", AssessmentFixtures.unique("assign"),
             "targets", list(map("targetType", "user", "userId", learner, "includeDescendants", false)));
         api.ok(INSTRUCTOR, api.post(body, COURSE + "/assignments", draft.courseId));

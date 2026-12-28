@@ -40,6 +40,8 @@ public final class GamificationConfigDtos {
         Integer communityXp,
         @Schema(description = "XP cộng đồng tối đa mỗi người mỗi ngày.") @NotNull @Min(0) @Max(100000)
         Integer communityDailyCap,
+        @Schema(description = "XP khi giải hết quyết định của một Kịch bản Nhập vai; bỏ trống là giữ số hiện hành.")
+        @Min(0) @Max(10000) Integer roleplayXp,
         @Schema(description = "Bậc thang cấp độ, 1 đến 20 bậc.") @NotEmpty @Size(max = 20) List<@Valid @NotNull
         LevelInput> levels) {
     }
@@ -47,7 +49,7 @@ public final class GamificationConfigDtos {
     /** Một phiên bản cấu hình đã lưu, kèm người lưu và lúc lưu (null với phiên bản gieo sẵn). */
     public record ConfigVersionView(int versionNo, int lessonXp, int quizPassXp, int firstTryBonusXp,
                                     int firstTryThresholdPercent, int communityXp, int communityDailyCap,
-                                    List<LevelStep> levels, String createdBy, Instant createdAt, boolean current) {
+                                    int roleplayXp, List<LevelStep> levels, String createdBy, Instant createdAt, boolean current) {
     }
 
     /** Ngày ngoại lệ của lịch: HOLIDAY (nghỉ) hoặc MAKEUP_WORKDAY (làm bù). */

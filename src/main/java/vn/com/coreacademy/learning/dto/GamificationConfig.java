@@ -5,5 +5,6 @@ package vn.com.coreacademy.learning.dto;
  * số XP đã ghi.
  */
 public record GamificationConfig(long versionId, int versionNo, int lessonXp, int quizPassXp, int firstTryBonusXp,
-                                 int firstTryThresholdPercent, int communityXp, int communityDailyCap) {
+                                 int firstTryThresholdPercent, int communityXp, int communityDailyCap,
+                                 int roleplayXp) {
 }
