@@ -95,13 +95,51 @@ public class LearningCourseController {
     @Operation(
         summary = "Lưu toàn bộ nội dung bản nháp",
         description = """
-            PUT thay toàn bộ cây nháp và cấp lại ID chương/bài/khối; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+            PUT gửi cả cây nháp; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+            - Chương/bài/khối gửi kèm ID thì được sửa tại chỗ và giữ ID; không kèm ID là dòng mới.
+            - Dòng không gửi lại bị xóa; ID của bản nháp khác hoặc gửi hai lần bị từ chối.
             """
     )
     public BaseResponse<LearningDetails.CourseDetail> save(@PathVariable @Positive Long courseId,
                                                            @PathVariable @Positive Long revisionId,
                                                            @Valid @RequestBody LearningRequests.DraftRequest request) {
         return BaseResponse.ok(content.saveDraft(courseId, revisionId, request));
+    }
+
+    @PutMapping("/{courseId}/revisions/{revisionId}/lessons/{lessonId}")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Lưu một bài học của bản nháp",
+        description = """
+            Thiết lập và các khối của một bài; chỗ của bài trong khóa không đổi.
+            - expectedVersion là rowVersion của bài: người khác vừa lưu chính bài này thì trả LEARNING-CONFLICT.
+            - Khối kèm blockId giữ ID; khối không gửi lại bị xóa. Trả cả bản nháp mới nhất.
+            """
+    )
+    public BaseResponse<LearningDetails.CourseDetail> saveLesson(@PathVariable @Positive Long courseId,
+        @PathVariable @Positive Long revisionId, @PathVariable @Positive Long lessonId,
+        @Valid @RequestBody LearningRequests.LessonRequest request) {
+        // Đọc lại sau khi giao dịch ghi đã xong để khóa ghi chung không bị giữ trong lúc dựng cả cây.
+        content.saveLesson(courseId, revisionId, lessonId, request);
+        return BaseResponse.ok(content.get(courseId, revisionId));
+    }
+
+    @PutMapping("/{courseId}/revisions/{revisionId}/structure")
+    @ApiResponse(responseCode = "200",
+        description = "Kết quả xử lý; kiểm tra status=SUCCESS hoặc ERROR.", useReturnTypeSchema = true)
+    @Operation(
+        summary = "Lưu cấu trúc và thông tin khóa của bản nháp",
+        description = """
+            Thông tin khóa, mục tiêu, chương, thứ tự bài, thêm và xóa bài, điều kiện hoàn thành; không có nội dung bài.
+            - expectedStructureVersion là revision.structureVersion; người khác vừa đổi cấu trúc thì LEARNING-CONFLICT.
+            - Bài không gửi lại phải có trong deletedLessons với đúng rowVersion, nếu không trả LEARNING-CONFLICT.
+            """
+    )
+    public BaseResponse<LearningDetails.CourseDetail> saveStructure(@PathVariable @Positive Long courseId,
+        @PathVariable @Positive Long revisionId, @Valid @RequestBody LearningRequests.StructureRequest request) {
+        content.saveStructure(courseId, revisionId, request);
+        return BaseResponse.ok(content.get(courseId, revisionId));
     }
 
     @PostMapping("/{courseId}/revisions/{revisionId}/publish")

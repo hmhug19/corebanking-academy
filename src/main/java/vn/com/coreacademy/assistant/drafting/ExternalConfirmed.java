@@ -6,10 +6,10 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import vn.com.coreacademy.assistant.drafting.DraftingViews.RulesConfirm;
-import vn.com.coreacademy.learning.dto.LearningRequests.ChapterInput;
+import vn.com.coreacademy.learning.dto.LearningDetails.ChapterDetail;
+import vn.com.coreacademy.learning.dto.LearningDetails.CourseDetail;
 import vn.com.coreacademy.learning.dto.LearningRequests.CreateCourse;
 import vn.com.coreacademy.learning.dto.LearningRequests.DraftContent;
-import vn.com.coreacademy.learning.dto.LearningRequests.DraftRequest;
 
 /**
  * What a Trợ lý ngoài reads back of a confirmed step: the listed values the author confirmed, their edits included, and
@@ -37,20 +37,20 @@ final class ExternalConfirmed {
     }
 
     /** Step 2: chapter and lesson titles only. */
-    static ObjectNode outline(DraftRequest draft) {
+    static ObjectNode outline(CourseDetail saved) {
         ObjectNode values = NODES.objectNode();
         ArrayNode chapters = values.putArray("chapters");
-        for (ChapterInput chapter : draft.chapters()) {
-            ObjectNode out = chapters.addObject().put("title", chapter.title());
+        for (ChapterDetail chapter : saved.chapters()) {
+            ObjectNode out = chapters.addObject().put("title", chapter.chapter().title());
             ArrayNode lessons = out.putArray("lessons");
-            chapter.lessons().forEach(lesson -> lessons.addObject().put("title", lesson.title()));
+            chapter.lessons().forEach(lesson -> lessons.addObject().put("title", lesson.lesson().title()));
         }
         return values;
     }
 
     /** Step 3: bonus points, the competency and the questions the author kept. */
     static ObjectNode rules(RulesConfirm rules) {
-        ObjectNode values = NODES.objectNode().put("rewardPoints", rules.draft().rewardPoints())
+        ObjectNode values = NODES.objectNode().put("rewardPoints", rules.content().rewardPoints())
             .put("competencyId", rules.competencyId());
         ArrayNode questions = values.putArray("questions");
         rules.questions().forEach(question -> {

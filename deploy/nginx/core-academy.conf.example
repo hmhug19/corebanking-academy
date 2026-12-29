@@ -15,6 +15,19 @@ server {
         proxy_read_timeout 75s;
     }
 
+    # Live channel of the course editor. Same rules as above: a one-time ticket is in the query, so no
+    # access log. The backend speaks every 15 seconds, so 75 seconds of silence means a dead line.
+    location = /api/v1/courses/editing/socket {
+        access_log off;
+        proxy_pass http://127.0.0.1:8019;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+    }
+
     # Chunked upload parts: 8 MiB payload, 10 MiB request ceiling.
     location ~ "^/api/v1/learning-assets/uploads/[0-9a-fA-F-]+/parts/[1-9][0-9]*$" {
         client_max_body_size 10m;

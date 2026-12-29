@@ -72,4 +72,17 @@ public class CourseLesson extends LearningRecord {
      */
     @Column(name = "ai_state", length = 12)
     private String aiState;
+
+    /**
+     * Sửa khối là sửa bài: ghi nhận lúc sửa để version và update_time của bài tăng dù các cột của chính bài không đổi.
+     * Người sửa do repository.save ghi.
+     */
+    public void markEdited() {
+        touchUpdateTime();
+    }
+
+    /** Bài vừa chép từ phiên bản trước và chưa ai sửa: updated_by khi đó là người mở bản nháp, không phải người sửa. */
+    public boolean untouchedCopy() {
+        return sourceLessonId != null && getRowVersion() == 0;
+    }
 }

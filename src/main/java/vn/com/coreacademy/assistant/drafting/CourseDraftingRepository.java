@@ -14,41 +14,25 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
-import vn.com.coreacademy.knowledge.entity.DocumentScope;
 import vn.com.coreacademy.learning.constants.LearningCodes.BlockType;
 import vn.com.coreacademy.learning.mapper.FlowModelJson;
 import vn.com.coreacademy.learning.mapper.RoleplayModelJson;
 import vn.com.coreacademy.learning.service.RoleplayPublishRules;
 
 /**
- * The drafting sessions and their steps. A step in {@code proposing} with no {@code claimed_at} waits for the worker;
- * every transition is one statement guarded by the state it expects, so a stray call cannot overwrite a later state.
+ * The drafting sessions a Trợ lý ngoài drives, and their steps; every read of a session leaves out those of the
+ * in-house assistant, which no longer drafts. A step in {@code proposing} waits for its proposal. Every transition is
+ * one statement guarded by the state it expects, so a stray call cannot overwrite a later state.
  * States are bound from {@link DraftingStates}, never written into the SQL.
  */
 @Repository
 @RequiredArgsConstructor
 public class CourseDraftingRepository {
-    /** {@code proposer} is who makes the Đề xuất ({@link DraftingStates#IN_HOUSE} or {@link DraftingStates#EXTERNAL}). */
-    public record SessionRow(long id, String ownerUserId, long ownerOrgId, Long sourceDocumentId, Long conversationId,
-                             Long courseId, Long revisionId, int currentStep, String status, String errorMessage,
-                             String hints, String sourceSummary, OffsetDateTime createTime,
-                             OffsetDateTime updateTime, String proposer, String sourceName) {
-        /** A session of the in-house assistant. */
-        public SessionRow(long id, String ownerUserId, long ownerOrgId, Long sourceDocumentId, Long conversationId,
-                          Long courseId, Long revisionId, int currentStep, String status, String errorMessage,
-                          String hints, String sourceSummary, OffsetDateTime createTime, OffsetDateTime updateTime) {
-            this(id, ownerUserId, ownerOrgId, sourceDocumentId, conversationId, courseId, revisionId, currentStep,
-                status, errorMessage, hints, sourceSummary, createTime, updateTime, DraftingStates.IN_HOUSE, null);
-        }
-
-        /** A Trợ lý ngoài makes this session's Đề xuất: the worker and the chat leave it alone. */
-        public boolean external() {
-            return DraftingStates.EXTERNAL.equals(proposer);
-        }
+    public record SessionRow(long id, String ownerUserId, long ownerOrgId, Long courseId, Long revisionId, int currentStep,
+                             String status, OffsetDateTime createTime, OffsetDateTime updateTime, String sourceName) {
     }
 
-    public record DraftingStepRow(long id, long sessionId, int stepNo, String state, String proposal, String notes,
-                                  String errorMessage, int attempts, OffsetDateTime claimedAt, boolean stopped,
+    public record DraftingStepRow(long sessionId, int stepNo, String state, String proposal, String notes, int attempts,
                                   OffsetDateTime updateTime) {
     }
 
@@ -58,17 +42,6 @@ public class CourseDraftingRepository {
 
     /** A competency the author may pick for the course's questions. */
     public record Choice(long id, String name) {
-    }
-
-    /** The course as step 1 saved it, what the outline is built for. */
-    public record CourseBrief(String title, String summary, String level, List<String> objectives) {
-    }
-
-    public record DocumentInfo(long id, String fileName, String status) {
-    }
-
-    /** A step's state as a chat card shows it, with its session's draft course once step 1 created it. */
-    public record StepState(long sessionId, int stepNo, String state, Long courseId) {
     }
 
     /** A unit or team of the course's owner unit: {@code org} or {@code team}, with the unit a team belongs to. */
@@ -92,17 +65,13 @@ public class CourseDraftingRepository {
     }
 
     private static final RowMapper<SessionRow> SESSION = (rs, row) -> new SessionRow(rs.getLong("session_id"),
-        rs.getString("owner_user_id"), rs.getLong("owner_org_id"), (Long) rs.getObject("source_document_id"),
-        (Long) rs.getObject("conversation_id"), (Long) rs.getObject("course_id"), (Long) rs.getObject("revision_id"),
-        rs.getInt("current_step"), rs.getString("status"), rs.getString("error_message"), rs.getString("hints"),
-        rs.getString("source_summary"), rs.getObject("create_time", OffsetDateTime.class),
-        rs.getObject("update_time", OffsetDateTime.class), rs.getString("proposer"), rs.getString("source_name"));
-    private static final RowMapper<DraftingStepRow> STEP = (rs, row) -> new DraftingStepRow(rs.getLong("step_id"),
-        rs.getLong("session_id"), rs.getInt("step_no"), rs.getString("state"), rs.getString("proposal"),
-        rs.getString("notes"), rs.getString("error_message"), rs.getInt("attempts"),
-        rs.getObject("claimed_at", OffsetDateTime.class), rs.getBoolean("stopped"),
-        rs.getObject("update_time", OffsetDateTime.class));
-    private static final String COURSE_SOURCE = DocumentScope.COURSE_SOURCE.getValue();
+        rs.getString("owner_user_id"), rs.getLong("owner_org_id"), (Long) rs.getObject("course_id"),
+        (Long) rs.getObject("revision_id"), rs.getInt("current_step"), rs.getString("status"),
+        rs.getObject("create_time", OffsetDateTime.class), rs.getObject("update_time", OffsetDateTime.class),
+        rs.getString("source_name"));
+    private static final RowMapper<DraftingStepRow> STEP = (rs, row) -> new DraftingStepRow(rs.getLong("session_id"),
+        rs.getInt("step_no"), rs.getString("state"), rs.getString("proposal"), rs.getString("notes"),
+        rs.getInt("attempts"), rs.getObject("update_time", OffsetDateTime.class));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -112,170 +81,65 @@ public class CourseDraftingRepository {
             .addValue("proposing", DraftingStates.PROPOSING)
             .addValue("proposed", DraftingStates.PROPOSED)
             .addValue("confirmed", DraftingStates.CONFIRMED)
-            .addValue("failedStep", DraftingStates.FAILED)
             .addValue("manualStep", DraftingStates.MANUAL)
             .addValue("active", DraftingStates.ACTIVE)
             .addValue("finished", DraftingStates.FINISHED)
             .addValue("manualSession", DraftingStates.MANUAL_SESSION)
-            .addValue("failedSession", DraftingStates.FAILED_SESSION)
-            .addValue("inHouse", DraftingStates.IN_HOUSE);
+            .addValue("external", DraftingStates.EXTERNAL);
     }
 
     // ---- sessions --------------------------------------------------------------------------------------------------
 
-    public long insertSession(String ownerUserId, long ownerOrgId, long sourceDocumentId, Long conversationId,
-                              String hintsJson) {
-        return insertSession(ownerUserId, ownerOrgId, sourceDocumentId, conversationId, hintsJson,
-            DraftingStates.IN_HOUSE, null);
-    }
-
-    /** A session of a Trợ lý ngoài: no source document (the server never receives it), only its name for display. */
     /** The user's sessions a Trợ lý ngoài drives that are still going. */
     public int activeExternalSessions(String ownerUserId) {
         Integer count = jdbc.queryForObject("""
             SELECT count(*) FROM learning_hub.course_drafting_sessions
              WHERE owner_user_id = :user AND proposer = :external AND status = :active
-            """, states().addValue("user", ownerUserId).addValue("external", DraftingStates.EXTERNAL), Integer.class);
+            """, states().addValue("user", ownerUserId), Integer.class);
         return count == null ? 0 : count;
     }
 
+    /** The server never receives the document, only its name for display. */
     public long insertExternalSession(String ownerUserId, long ownerOrgId, String sourceName) {
-        return insertSession(ownerUserId, ownerOrgId, null, null, "{}", DraftingStates.EXTERNAL, sourceName);
-    }
-
-    private long insertSession(String ownerUserId, long ownerOrgId, Long sourceDocumentId, Long conversationId,
-                               String hintsJson, String proposer, String sourceName) {
         return jdbc.queryForObject("""
-            INSERT INTO learning_hub.course_drafting_sessions (owner_user_id, owner_org_id, source_document_id,
-                                                               conversation_id, current_step, status, hints,
+            INSERT INTO learning_hub.course_drafting_sessions (owner_user_id, owner_org_id, current_step, status, hints,
                                                                proposer, source_name)
-            VALUES (:owner, :org, :document, :conversation, :firstStep, :active, :hints::jsonb, :proposer,
-                    :sourceName)
+            VALUES (:owner, :org, :firstStep, :active, '{}'::jsonb, :external, :sourceName)
             RETURNING session_id
             """, states().addValue("owner", ownerUserId).addValue("org", ownerOrgId)
-            .addValue("document", sourceDocumentId).addValue("conversation", conversationId)
-            .addValue("firstStep", DraftingStates.FIRST_STEP).addValue("hints", hintsJson)
-            .addValue("proposer", proposer).addValue("sourceName", sourceName), Long.class);
+            .addValue("firstStep", DraftingStates.FIRST_STEP).addValue("sourceName", sourceName), Long.class);
     }
 
     public Optional<SessionRow> session(long sessionId) {
         return jdbc.query("""
-            SELECT session_id, owner_user_id, owner_org_id, source_document_id, conversation_id, course_id,
-                   revision_id, current_step, status, error_message, hints::text AS hints,
-                   source_summary::text AS source_summary, create_time, update_time, proposer, source_name
+            SELECT session_id, owner_user_id, owner_org_id, course_id, revision_id, current_step, status, create_time,
+                   update_time, source_name
               FROM learning_hub.course_drafting_sessions
-             WHERE session_id = :session
-            """, Map.of("session", sessionId), SESSION).stream().findFirst();
-    }
-
-    /**
-     * Start times of the user's course generation since the instant, oldest first: old jobs (deleted ones too) and
-     * drafting sessions count against the same daily allowance. Sessions a Trợ lý ngoài drives do not: they cost the
-     * in-house model nothing (they have their own limit of open sessions).
-     */
-    public List<OffsetDateTime> startedSince(String ownerUserId, OffsetDateTime since) {
-        return jdbc.queryForList("""
-            SELECT started
-              FROM (SELECT create_time AS started
-                      FROM learning_hub.course_generation_jobs
-                     WHERE owner_user_id = :owner AND create_time > :since
-                    UNION ALL
-                    SELECT create_time
-                      FROM learning_hub.course_drafting_sessions
-                     WHERE owner_user_id = :owner AND create_time > :since AND proposer = :inHouse
-                    UNION ALL
-                    SELECT create_time
-                      FROM learning_hub.course_drafting_reproposals
-                     WHERE owner_user_id = :owner AND create_time > :since) starts
-             ORDER BY started
-            """, Map.of("owner", ownerUserId, "since", since, "inHouse", DraftingStates.IN_HOUSE), OffsetDateTime.class);
-    }
-
-    /**
-     * Upload times, oldest first, of the user's course sources uploaded since the instant that no session or old job
-     * uses yet: the chat attachments the daily upload cap counts. A source a session was started from is covered by
-     * the start allowance instead.
-     */
-    public List<OffsetDateTime> unusedSourcesSince(String userId, OffsetDateTime since) {
-        return jdbc.queryForList("""
-            SELECT d.create_time
-              FROM learning_hub.knowledge_documents d
-             WHERE d.uploaded_by = :user AND d.scope = :scope AND d.create_time > :since
-               AND NOT EXISTS (SELECT 1 FROM learning_hub.course_drafting_sessions s
-                                WHERE s.source_document_id = d.document_id)
-               AND NOT EXISTS (SELECT 1 FROM learning_hub.course_generation_jobs j
-                                WHERE j.source_document_id = d.document_id)
-             ORDER BY d.create_time
-            """, Map.of("user", userId, "scope", COURSE_SOURCE, "since", since), OffsetDateTime.class);
-    }
-
-    /**
-     * Course sources uploaded before the instant that no drafting session and no old job uses: chat attachments
-     * nobody started a session from. Oldest first, at most {@code limit}.
-     */
-    public List<Long> unusedSourcesBefore(OffsetDateTime before, int limit) {
-        return jdbc.queryForList("""
-            SELECT d.document_id
-              FROM learning_hub.knowledge_documents d
-             WHERE d.scope = :scope AND d.create_time < :before
-               AND NOT EXISTS (SELECT 1 FROM learning_hub.course_drafting_sessions s
-                                WHERE s.source_document_id = d.document_id)
-               AND NOT EXISTS (SELECT 1 FROM learning_hub.course_generation_jobs j
-                                WHERE j.source_document_id = d.document_id)
-             ORDER BY d.create_time, d.document_id
-             LIMIT :limit
-            """, Map.of("scope", COURSE_SOURCE, "before", before, "limit", limit), Long.class);
-    }
-
-    /** "Đề xuất lại" or "Thử lại" on a step: it counts against the daily allowance like a start. */
-    public void recordReproposal(long sessionId, int stepNo, String ownerUserId) {
-        jdbc.update("""
-            INSERT INTO learning_hub.course_drafting_reproposals (session_id, step_no, owner_user_id)
-            VALUES (:session, :step, :owner)
-            """, Map.of("session", sessionId, "step", stepNo, "owner", ownerUserId));
-    }
-
-    /** Stores the summary of the source once; every later step and proposal reads it instead of the document. */
-    public void setSourceSummary(long sessionId, String summaryJson) {
-        jdbc.update("""
-            UPDATE learning_hub.course_drafting_sessions
-               SET source_summary = :summary::jsonb, update_time = now()
-             WHERE session_id = :session
-            """, Map.of("summary", summaryJson, "session", sessionId));
-    }
-
-    /** Ends an active session as failed with a message the chat and the page can show. */
-    public void failSession(long sessionId, String errorMessage) {
-        jdbc.update("""
-            UPDATE learning_hub.course_drafting_sessions
-               SET status = :failedSession, error_message = :error, update_time = now()
-             WHERE session_id = :session AND status = :active
-            """, states().addValue("error", errorMessage).addValue("session", sessionId));
+             WHERE session_id = :session AND proposer = :external
+            """, states().addValue("session", sessionId), SESSION).stream().findFirst();
     }
 
     /** The session, locked until the transaction ends, so two confirms of one step run one after the other. */
     public Optional<SessionRow> lockSession(long sessionId) {
         return jdbc.query("""
-            SELECT session_id, owner_user_id, owner_org_id, source_document_id, conversation_id, course_id,
-                   revision_id, current_step, status, error_message, hints::text AS hints,
-                   source_summary::text AS source_summary, create_time, update_time, proposer, source_name
+            SELECT session_id, owner_user_id, owner_org_id, course_id, revision_id, current_step, status, create_time,
+                   update_time, source_name
               FROM learning_hub.course_drafting_sessions
-             WHERE session_id = :session
+             WHERE session_id = :session AND proposer = :external
                FOR UPDATE
-            """, Map.of("session", sessionId), SESSION).stream().findFirst();
+            """, states().addValue("session", sessionId), SESSION).stream().findFirst();
     }
 
     /** The author's latest session of the course, the one its edit page follows. */
     public Optional<SessionRow> latestForCourse(long courseId, String ownerUserId) {
         return jdbc.query("""
-            SELECT session_id, owner_user_id, owner_org_id, source_document_id, conversation_id, course_id,
-                   revision_id, current_step, status, error_message, hints::text AS hints,
-                   source_summary::text AS source_summary, create_time, update_time, proposer, source_name
+            SELECT session_id, owner_user_id, owner_org_id, course_id, revision_id, current_step, status, create_time,
+                   update_time, source_name
               FROM learning_hub.course_drafting_sessions
-             WHERE course_id = :course AND owner_user_id = :owner
+             WHERE course_id = :course AND owner_user_id = :owner AND proposer = :external
              ORDER BY create_time DESC, session_id DESC
              LIMIT 1
-            """, Map.of("course", courseId, "owner", ownerUserId), SESSION).stream().findFirst();
+            """, states().addValue("course", courseId).addValue("owner", ownerUserId), SESSION).stream().findFirst();
     }
 
     /** Step 1 is confirmed: the session holds the draft course it created and moves on to the step. */
@@ -290,40 +154,31 @@ public class CourseDraftingRepository {
     public void confirmStep(long sessionId, int stepNo) {
         jdbc.update("""
             UPDATE learning_hub.course_drafting_steps
-               SET state = :confirmed, claimed_at = NULL, error_message = NULL, update_time = now()
+               SET state = :confirmed, update_time = now()
              WHERE session_id = :session AND step_no = :step
             """, states().addValue("session", sessionId).addValue("step", stepNo));
     }
 
     /**
      * Step 2 is confirmed; a proposed outline keeps the saved lessons' notes ({@code lessonNotes}) beside its chapters.
-     * A step with no proposal (failed, manual) keeps none.
+     * A step with no proposal (filled by hand) keeps none.
      */
     public void confirmOutline(long sessionId, int stepNo, String lessonNotesJson) {
         jdbc.update("""
             UPDATE learning_hub.course_drafting_steps
-               SET state = :confirmed, claimed_at = NULL, error_message = NULL, update_time = now(),
+               SET state = :confirmed, update_time = now(),
                    proposal = CASE WHEN proposal IS NULL THEN NULL
                                    ELSE jsonb_set(proposal, '{lessonNotes}', :notes::jsonb) END
              WHERE session_id = :session AND step_no = :step
             """, states().addValue("notes", lessonNotesJson).addValue("session", sessionId).addValue("step", stepNo));
     }
 
-    /** A failed session is active again, its error cleared, because the author asked for its step once more. */
-    public void reactivate(long sessionId) {
-        jdbc.update("""
-            UPDATE learning_hub.course_drafting_sessions
-               SET status = :active, error_message = NULL, update_time = now()
-             WHERE session_id = :session AND status IN (:active, :failedSession)
-            """, states().addValue("session", sessionId));
-    }
-
-    /** "Tự điền": the assistant's part of the session is over; the author fills the rest of the course by hand. */
+    /** The Trợ lý ngoài's part of the session is over; the author fills the rest of the course by hand. */
     public void endAsManual(long sessionId) {
         jdbc.update("""
             UPDATE learning_hub.course_drafting_sessions
-               SET status = :manualSession, error_message = NULL, update_time = now()
-             WHERE session_id = :session AND status IN (:active, :failedSession)
+               SET status = :manualSession, update_time = now()
+             WHERE session_id = :session AND status = :active
             """, states().addValue("session", sessionId));
     }
 
@@ -346,8 +201,8 @@ public class CourseDraftingRepository {
     }
 
     /**
-     * The step proposes another course code after the one confirmed was taken, with a note for the chat. A step with
-     * no proposal yet (failed, filled by hand) gets one holding only the code, so the page still offers it.
+     * The step proposes another course code after the one confirmed was taken, with a note for the author. A step
+     * with no proposal (filled by hand) gets one holding only the code, so the page still offers it.
      */
     public void proposeCode(long sessionId, int stepNo, String code, String note) {
         jdbc.update("""
@@ -377,7 +232,7 @@ public class CourseDraftingRepository {
 
     // ---- steps -----------------------------------------------------------------------------------------------------
 
-    /** The step starts being proposed; the worker picks it up. */
+    /** The step starts to wait for its proposal. */
     public void insertStep(long sessionId, int stepNo) {
         jdbc.update("""
             INSERT INTO learning_hub.course_drafting_steps (session_id, step_no, state)
@@ -386,47 +241,35 @@ public class CourseDraftingRepository {
     }
 
     /**
-     * "Đề xuất lại" or "Thử lại": the step waits for the worker again, its last proposal and error gone. Only a step
-     * that holds a proposal or failed; false for one being proposed, filled by hand or confirmed. Its attempts keep
-     * counting, so a step is not proposed again without end.
+     * "Đề xuất lại": the step waits for a proposal again, its last one gone. Only a step that holds a proposal; false
+     * for one being proposed, filled by hand or confirmed. Its attempts keep counting, so a step is not proposed again
+     * without end.
      */
     public boolean reopenStep(long sessionId, int stepNo) {
         return jdbc.update("""
             UPDATE learning_hub.course_drafting_steps
-               SET state = :proposing, proposal = NULL, error_message = NULL, claimed_at = NULL, stopped = false,
-                   update_time = now()
-             WHERE session_id = :session AND step_no = :step AND state IN (:proposed, :failedStep)
+               SET state = :proposing, proposal = NULL, stopped = false, update_time = now()
+             WHERE session_id = :session AND step_no = :step AND state = :proposed
             """, states().addValue("session", sessionId).addValue("step", stepNo)) == 1;
     }
 
     /**
-     * "Dừng": the steps being proposed stop. One that still holds a proposal keeps it; one with nothing yet is the
-     * author's to fill. A worker still writing it finds the step changed and drops what it brings.
+     * "Dừng": the steps that wait stop waiting. One that still holds a proposal keeps it; one with nothing yet is the
+     * author's to fill.
      */
     public void stopProposing(long sessionId) {
         jdbc.update("""
             UPDATE learning_hub.course_drafting_steps
                SET state = CASE WHEN proposal IS NULL THEN :manualStep ELSE :proposed END, stopped = true,
-                   claimed_at = NULL, update_time = now()
+                   update_time = now()
              WHERE session_id = :session AND state = :proposing
             """, states().addValue("session", sessionId));
-    }
-
-    /** "Tự điền": the author fills the step by hand; nothing the assistant still brings for it is stored. */
-    public boolean manualStep(long sessionId, int stepNo) {
-        return jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET stopped = (state = :proposing), state = :manualStep, error_message = NULL, claimed_at = NULL,
-                   update_time = now()
-             WHERE session_id = :session AND step_no = :step AND state <> :confirmed
-            """, states().addValue("session", sessionId).addValue("step", stepNo)) == 1;
     }
 
     /** The steps reached, ascending. */
     public List<DraftingStepRow> steps(long sessionId) {
         return jdbc.query("""
-            SELECT step_id, session_id, step_no, state, proposal::text AS proposal, notes::text AS notes,
-                   error_message, attempts, claimed_at, stopped, update_time
+            SELECT session_id, step_no, state, proposal::text AS proposal, notes::text AS notes, attempts, update_time
               FROM learning_hub.course_drafting_steps
              WHERE session_id = :session
              ORDER BY step_no
@@ -434,36 +277,14 @@ public class CourseDraftingRepository {
     }
 
     /**
-     * Takes the oldest waiting step of an active session of the in-house assistant and marks it claimed: a Trợ lý ngoài
-     * proposes the steps of its own sessions. Callers run this in a transaction; {@code SKIP LOCKED} lets another
-     * instance take another step meanwhile.
-     */
-    public Optional<DraftingStepRow> claimNext() {
-        return jdbc.query("""
-            UPDATE learning_hub.course_drafting_steps s
-               SET claimed_at = now(), attempts = s.attempts + 1
-             WHERE s.step_id = (SELECT st.step_id
-                                  FROM learning_hub.course_drafting_steps st
-                                  JOIN learning_hub.course_drafting_sessions se ON se.session_id = st.session_id
-                                 WHERE st.state = :proposing AND st.claimed_at IS NULL AND NOT st.stopped
-                                   AND se.status = :active AND se.proposer = :inHouse
-                                 ORDER BY st.update_time, st.step_id
-                                 FOR UPDATE OF st SKIP LOCKED
-                                 LIMIT 1)
-            RETURNING step_id, session_id, step_no, state, proposal::text AS proposal, notes::text AS notes,
-                      error_message, attempts, claimed_at, stopped, update_time
-            """, states(), STEP).stream().findFirst();
-    }
-
-    /**
-     * {@code propose_step} of a Trợ lý ngoài: the waiting step holds its proposal, and the attempt counts as the
-     * worker's would (so "Đề xuất lại" keeps its limit). False when the step no longer waits.
+     * {@code propose_step} of a Trợ lý ngoài: the waiting step holds its proposal, and the attempt counts, so
+     * "Đề xuất lại" keeps its limit. False when the step no longer waits.
      */
     public boolean storeExternalProposal(long sessionId, int stepNo, String proposalJson, String notesJson) {
         return jdbc.update("""
             UPDATE learning_hub.course_drafting_steps
-               SET state = :proposed, proposal = :proposal::jsonb, notes = :notes::jsonb, error_message = NULL,
-                   attempts = attempts + 1, update_time = now()
+               SET state = :proposed, proposal = :proposal::jsonb, notes = :notes::jsonb, attempts = attempts + 1,
+                   update_time = now()
              WHERE session_id = :session AND step_no = :step AND state = :proposing
             """, states().addValue("proposal", proposalJson).addValue("notes", notesJson)
             .addValue("session", sessionId).addValue("step", stepNo)) == 1;
@@ -486,76 +307,6 @@ public class CourseDraftingRepository {
             """, Map.of("session", sessionId),
             (RowCallbackHandler) rs -> values.put(rs.getInt(1), rs.getString(2)));
         return values;
-    }
-
-    // A worker's writes name the claim they finish ({@code claimedAt}): once the author stopped the step, filled it by
-    // hand or asked for it again, that claim no longer owns the step and its late result changes nothing.
-
-    /** The claimed step holds its proposal; false when the claim no longer owns the step. */
-    public boolean storeProposal(long stepId, OffsetDateTime claimedAt, String proposalJson, String notesJson) {
-        return jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET state = :proposed, proposal = :proposal::jsonb, notes = :notes::jsonb, error_message = NULL,
-                   claimed_at = NULL, update_time = now()
-             WHERE step_id = :stepId AND state = :proposing AND claimed_at = :claimedAt
-            """, states().addValue("proposal", proposalJson).addValue("notes", notesJson).addValue("stepId", stepId)
-            .addValue("claimedAt", claimedAt)) == 1;
-    }
-
-    /** The claimed step failed; false when the claim no longer owns the step. */
-    public boolean failStep(long stepId, OffsetDateTime claimedAt, String errorMessage) {
-        return jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET state = :failedStep, error_message = :error, claimed_at = NULL, update_time = now()
-             WHERE step_id = :stepId AND state = :proposing AND claimed_at = :claimedAt
-            """, states().addValue("error", errorMessage).addValue("stepId", stepId)
-            .addValue("claimedAt", claimedAt)) == 1;
-    }
-
-    /** A step whose model call timed out waits again; the attempt it used still counts. */
-    public void retryStep(long stepId, OffsetDateTime claimedAt) {
-        jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET claimed_at = NULL
-             WHERE step_id = :stepId AND state = :proposing AND claimed_at = :claimedAt
-            """, states().addValue("stepId", stepId).addValue("claimedAt", claimedAt));
-    }
-
-    /** A step the source or the model was not ready for waits again without costing an attempt. */
-    public void releaseStep(long stepId, OffsetDateTime claimedAt) {
-        jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET claimed_at = NULL, attempts = GREATEST(attempts - 1, 0)
-             WHERE step_id = :stepId AND state = :proposing AND claimed_at = :claimedAt
-            """, states().addValue("stepId", stepId).addValue("claimedAt", claimedAt));
-    }
-
-    /**
-     * Steps claimed before {@code claimedBefore} (so no live worker still owns them), other than {@code runningStepId},
-     * that have already used {@code maxAttempts} attempts.
-     */
-    public List<DraftingStepRow> interruptedAtCap(int maxAttempts, OffsetDateTime claimedBefore, long runningStepId) {
-        return jdbc.query("""
-            SELECT step_id, session_id, step_no, state, proposal::text AS proposal, notes::text AS notes,
-                   error_message, attempts, claimed_at, stopped, update_time
-              FROM learning_hub.course_drafting_steps
-             WHERE state = :proposing AND claimed_at < :claimedBefore AND attempts >= :maxAttempts
-               AND step_id <> :running
-            """, states().addValue("claimedBefore", claimedBefore).addValue("maxAttempts", maxAttempts)
-            .addValue("running", runningStepId), STEP);
-    }
-
-    /**
-     * A step claimed before {@code claimedBefore} waits again: its worker stopped with the server. A newer claim may
-     * belong to a worker of another instance that is still calling the model, so it is left alone, and so is
-     * {@code runningStepId}, the step this instance is proposing.
-     */
-    public int requeueInterrupted(OffsetDateTime claimedBefore, long runningStepId) {
-        return jdbc.update("""
-            UPDATE learning_hub.course_drafting_steps
-               SET claimed_at = NULL
-             WHERE state = :proposing AND claimed_at < :claimedBefore AND step_id <> :running
-            """, states().addValue("claimedBefore", claimedBefore).addValue("running", runningStepId));
     }
 
     // ---- what a proposal is checked against ------------------------------------------------------------------------
@@ -612,72 +363,6 @@ public class CourseDraftingRepository {
              ORDER BY sort_no, competency_id
              LIMIT :limit
             """, Map.of("limit", limit), (rs, row) -> new Choice(rs.getLong(1), rs.getString(2)));
-    }
-
-    /** The draft revision's title, summary, level and objectives; empty when the revision is gone. */
-    public Optional<CourseBrief> courseBrief(long revisionId) {
-        Map<String, Long> revision = Map.of("revision", revisionId);
-        List<String> objectives = jdbc.queryForList("""
-            SELECT description
-              FROM learning_hub.course_objectives
-             WHERE revision_id = :revision
-             ORDER BY sort_no
-            """, revision, String.class);
-        return jdbc.query("""
-            SELECT title, summary, level
-              FROM learning_hub.course_revisions
-             WHERE revision_id = :revision
-            """, revision, (rs, row) -> new CourseBrief(rs.getString(1), rs.getString(2), rs.getString(3),
-            objectives)).stream().findFirst();
-    }
-
-    public boolean conversationOwnedBy(long conversationId, String userId) {
-        Boolean owned = jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM learning_hub.assistant_conversations
-                            WHERE conversation_id = :conversation AND owner_id = :user)
-            """, Map.of("conversation", conversationId, "user", userId), Boolean.class);
-
-        return Boolean.TRUE.equals(owned);
-    }
-
-    /**
-     * The document is the user's own course source and no session or old job uses it yet: what the chat may hand to a
-     * new session. Any other id (someone else's, a shared document, one already used) is not.
-     */
-    public boolean freeSourceOf(long documentId, String userId) {
-        Boolean free = jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM learning_hub.knowledge_documents d
-                            WHERE d.document_id = :document AND d.uploaded_by = :user AND d.scope = :scope
-                              AND NOT EXISTS (SELECT 1 FROM learning_hub.course_drafting_sessions s
-                                               WHERE s.source_document_id = d.document_id)
-                              AND NOT EXISTS (SELECT 1 FROM learning_hub.course_generation_jobs j
-                                               WHERE j.source_document_id = d.document_id))
-            """, Map.of("document", documentId, "user", userId, "scope", COURSE_SOURCE), Boolean.class);
-
-        return Boolean.TRUE.equals(free);
-    }
-
-    /** The state of each step of these sessions of the owner, with the session's draft course: the chat's cards. */
-    public List<StepState> stepStates(String ownerUserId, List<Long> sessionIds) {
-        if (sessionIds.isEmpty()) {
-            return List.of();
-        }
-        return jdbc.query("""
-            SELECT s.session_id, st.step_no, st.state, s.course_id
-              FROM learning_hub.course_drafting_sessions s
-              JOIN learning_hub.course_drafting_steps st ON st.session_id = s.session_id
-             WHERE s.owner_user_id = :owner AND s.session_id IN (:sessions)
-            """, Map.of("owner", ownerUserId, "sessions", sessionIds),
-            (rs, row) -> new StepState(rs.getLong(1), rs.getInt(2), rs.getString(3), (Long) rs.getObject(4)));
-    }
-
-    public Optional<DocumentInfo> document(long documentId) {
-        return jdbc.query("""
-            SELECT document_id, file_name, status
-              FROM learning_hub.knowledge_documents
-             WHERE document_id = :document
-            """, Map.of("document", documentId),
-            (rs, row) -> new DocumentInfo(rs.getLong(1), rs.getString(2), rs.getString(3))).stream().findFirst();
     }
 
     /**

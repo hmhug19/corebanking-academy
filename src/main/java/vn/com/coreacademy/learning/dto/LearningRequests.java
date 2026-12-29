@@ -181,8 +181,82 @@ public final class LearningRequests {
         }
     }
 
+    /** Lưu một bài theo version của chính bài; phần còn lại của khóa không đi kèm và không bị đụng tới. */
+    public record LessonRequest(
+        @Schema(description = "lesson.rowVersion mà trang đang hiện.")
+        @NotNull @Min(0) Long expectedVersion,
+        @NotNull @Valid LessonInput lesson) {
+    }
+
+    /**
+     * Lưu cấu trúc: thông tin khóa, mục tiêu, chương, thứ tự bài và điều kiện hoàn thành. Không có chỗ cho nội dung
+     * bài, nên lưu cấu trúc không thể ghi đè bài người khác đang viết.
+     */
+    public record StructureRequest(
+        @Schema(description = "revision.structureVersion mà trang đang hiện.")
+        @NotNull @Min(0) Long expectedStructureVersion,
+        @Positive Long programId,
+        @Positive Long moduleId,
+        @Size(max = 255) String title,
+        @Size(max = 30000) String summary,
+        @Pattern(regexp = Level.PATTERN) String level,
+        @NotNull @Pattern(regexp = Requirement.PATTERN) String defaultRequirement,
+        @Positive Long coverAssetId,
+        @Size(max = 50) String coverIcon,
+        @Pattern(regexp = "#[0-9A-Fa-f]{6}") String coverColor,
+        @NotNull @Size(max = 100) List<@NotBlank @Size(max = 2000) String> objectives,
+        @NotNull @Size(max = 100) List<@NotNull @Valid StructureChapter> chapters,
+        @Min(0) @Max(100000) int rewardPoints,
+        @Positive Long finalQuizId,
+        @Schema(description = "Mọi bài bị xóa, kèm version người xóa đã xem; thiếu hoặc cũ thì bị từ chối.")
+        @Size(max = LearningLimits.MAX_LESSONS_PER_COURSE) List<@NotNull @Valid DeletedLesson> deletedLessons) {
+        public StructureRequest {
+            deletedLessons = deletedLessons == null ? List.of() : deletedLessons;
+        }
+
+        /** Phần thông tin khóa ở dạng dùng chung với lưu cả bản nháp; danh sách chương ở đây chỉ mang ID và tên. */
+        public DraftContent content() {
+            return new DraftContent(programId, moduleId, title, summary, level, defaultRequirement, coverAssetId,
+                coverIcon, coverColor, objectives, chapters.stream().map(StructureChapter::input).toList(),
+                rewardPoints, finalQuizId);
+        }
+    }
+
+    public record StructureChapter(
+        @Schema(description = "ID chương đã lưu; null với chương mới.", nullable = true) @Positive Long chapterId,
+        @NotBlank @Size(max = 255) String title,
+        @NotNull @Size(max = 100) List<@NotNull @Valid StructureLesson> lessons) {
+
+        private ChapterInput input() {
+            return new ChapterInput(title, lessons.stream().map(StructureLesson::input).toList(), chapterId);
+        }
+    }
+
+    /** Bài đã lưu chỉ cần ID; các trường còn lại chỉ dùng khi tạo bài mới, vì chúng thuộc về lần lưu bài. */
+    public record StructureLesson(
+        @Schema(description = "ID bài đã lưu; null với bài mới.", nullable = true) @Positive Long lessonId,
+        @Size(max = 255) String title,
+        @Pattern(regexp = LessonType.PATTERN) String lessonType,
+        @DecimalMin("0") @DecimalMax(LearningLimits.MAX_MEDIA_DURATION_TEXT) BigDecimal estimatedDurationSeconds) {
+
+        private LessonInput input() {
+            return new LessonInput(title, lessonType,
+                estimatedDurationSeconds == null ? BigDecimal.ZERO : estimatedDurationSeconds, true, null,
+                List.of(), null, null, lessonId);
+        }
+    }
+
+    public record DeletedLesson(@NotNull @Positive Long lessonId, @NotNull @Min(0) Long expectedVersion) {
+    }
+
     public record ChapterInput(@NotBlank @Size(max = 255) String title,
-                               @NotNull @Size(max = 100) List<@Valid LessonInput> lessons) {
+                               @NotNull @Size(max = 100) List<@Valid LessonInput> lessons,
+                               @Schema(description = "ID của chương đã lưu trong bản nháp này; null với chương mới.",
+                                   nullable = true)
+                               @Positive Long chapterId) {
+        public ChapterInput(String title, List<LessonInput> lessons) {
+            this(title, lessons, null);
+        }
     }
 
     public record LessonInput(
@@ -197,7 +271,17 @@ public final class LearningRequests {
         @Schema(description = "Điều kiện SCORM: completed_or_passed (mặc định khi bỏ trống) hoặc passed. "
             + "Chỉ gửi cho bài SCORM; trạng thái do SCO cung cấp, không suy từ điểm raw.")
         @Pattern(regexp = ScormCompletion.PATTERN)
-        String scormCompletionRule) {
+        String scormCompletionRule,
+        @Schema(description = "ID của bài đã lưu trong bản nháp này; null với bài mới. Bài giữ ID qua mọi lần lưu.",
+            nullable = true)
+        @Positive Long lessonId) {
+        public LessonInput(String title, String lessonType, BigDecimal estimatedDurationSeconds,
+                           boolean isRequired, Long quizId, List<BlockInput> blocks, Long scormPackageId,
+                           String scormCompletionRule) {
+            this(title, lessonType, estimatedDurationSeconds, isRequired, quizId, blocks, scormPackageId,
+                scormCompletionRule, null);
+        }
+
         public LessonInput(String title, String lessonType, BigDecimal estimatedDurationSeconds,
                            boolean isRequired, Long quizId, List<BlockInput> blocks, Long scormPackageId) {
             this(title, lessonType, estimatedDurationSeconds, isRequired, quizId, blocks, scormPackageId, null);
@@ -227,7 +311,30 @@ public final class LearningRequests {
         FlowModel flow,
         @Schema(description = "Chỉ khối flow: Kịch bản Nhập vai, gồm cả đáp án; null khi khối chỉ để xem.",
             nullable = true)
-        RoleplayModel roleplay) {
+        RoleplayModel roleplay,
+        @Schema(description = "ID của khối đã lưu trong bản nháp này; null với khối mới.", nullable = true)
+        @Positive Long blockId,
+        @Schema(description = "Khối chữ mà trang không sửa: giữ nguyên chữ đang lưu, có thể người khác đang gõ. "
+            + "Chỉ dùng khi lưu từng bài.")
+        boolean keepText) {
+
+        public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
+                          BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,
+                          List<StepInput> steps, List<VideoChapterInput> videoChapters,
+                          List<TranscriptLineInput> transcript, boolean allowSeeking, FlowModel flow,
+                          RoleplayModel roleplay, Long blockId) {
+            this(blockType, title, body, bodyFormat, completionMode, completionThreshold, isRequired, assets, steps,
+                videoChapters, transcript, allowSeeking, flow, roleplay, blockId, false);
+        }
+
+        public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
+                          BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,
+                          List<StepInput> steps, List<VideoChapterInput> videoChapters,
+                          List<TranscriptLineInput> transcript, boolean allowSeeking, FlowModel flow,
+                          RoleplayModel roleplay) {
+            this(blockType, title, body, bodyFormat, completionMode, completionThreshold, isRequired, assets, steps,
+                videoChapters, transcript, allowSeeking, flow, roleplay, null);
+        }
 
         public BlockInput(String blockType, String title, String body, String bodyFormat, String completionMode,
                           BigDecimal completionThreshold, boolean isRequired, List<AssetUse> assets,

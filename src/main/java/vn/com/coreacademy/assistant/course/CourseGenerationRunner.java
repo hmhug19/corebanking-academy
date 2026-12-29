@@ -72,7 +72,7 @@ public class CourseGenerationRunner implements GenerationStepRunner {
             throw new GenerationException("Công việc không còn tài liệu nguồn.");
         }
         // A long source takes many calls: the status line moves with each group instead of only at the end.
-        SourceSummariser.Summary summary = summariser.summarise(job.sourceDocumentId(), 1, (done, groups) ->
+        SourceSummariser.Summary summary = summariser.summarise(job.sourceDocumentId(), (done, groups) ->
             jobs.setProgress(step.jobId(), SUMMARISE, Math.max(1, FIRST_PROGRESS * done / groups)));
 
         return new Result(write(summary.output()), summary.inputHash(), List.of(new NextStep(OUTLINE, "")),

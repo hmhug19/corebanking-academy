@@ -67,6 +67,16 @@ public class CourseJobRepository {
         jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))", Object.class, "course-job:" + ownerUserId);
     }
 
+    /** Start times of the user's jobs since the instant, oldest first, deleted ones too (the daily allowance). */
+    public List<OffsetDateTime> startedSince(String ownerUserId, OffsetDateTime since) {
+        return jdbc.queryForList("""
+            SELECT create_time
+              FROM learning_hub.course_generation_jobs
+             WHERE owner_user_id = ? AND create_time > ?
+             ORDER BY create_time
+            """, OffsetDateTime.class, ownerUserId, since);
+    }
+
     /** The job and the draft course it fills; created_draft_id mirrors course_id for clients of the older field. */
     public long insertJob(String ownerUserId, long ownerOrgId, Long sourceDocumentId, String inputsJson, long courseId,
                           long revisionId) {

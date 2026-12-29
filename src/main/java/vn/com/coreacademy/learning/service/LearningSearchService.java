@@ -118,7 +118,7 @@ public class LearningSearchService {
             identity.activeAncestorIds(actor.person().orgId()), scope, q, fieldId, programId, moduleId, level,
             requirement, learningStatus, state, overdue, assigned, failed, null,
             SearchMode.MANAGE.equals(mode) ? Set.of() : quizzes.failedFinalExamCourseIds(actor.person().id()),
-            withoutModule);
+            withoutModule, SearchMode.MANAGE.equals(mode) && access.mayCoauthor(actor, actor.person().orgId()));
 
         // Bước 2: repository lọc quyền và đếm trên grain khóa học trước phân trang; không lọc trang trong memory.
         return repository.search(filter, pageable);
@@ -231,7 +231,7 @@ public class LearningSearchService {
     private CourseSearch catalogFilter(Actor actor, Long courseId, Set<Long> failedCourseIds) {
         return new CourseSearch(SearchMode.CATALOG, actor.person().id(), actor.person().orgId(),
             identity.activeAncestorIds(actor.person().orgId()), access.searchScope(actor), null, null, null, null,
-            null, null, null, null, null, null, null, courseId, failedCourseIds, false);
+            null, null, null, null, null, null, null, courseId, failedCourseIds, false, false);
     }
 
     private static CourseDetail withoutBlocks(CourseDetail detail) {

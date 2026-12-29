@@ -105,7 +105,7 @@ class DocumentChunkSearchIT extends KnowledgeIntegrationTest {
 
     @Test
     void aCourseSourceAnswersNobodyNotEvenItsUploader() {
-        // Soạn cùng trợ lý keeps the author's document private: search_documents never returns it to anyone.
+        // A document uploaded to draft a course stays private: search_documents never returns it to anyone.
         long source = scoped("tai-lieu-khoa-hoc.md", "000005", DocumentScope.COURSE_SOURCE, null);
         chunks.insertAll(source, List.of(new NewChunk(0, "course source", null, 1, 1, 1, axis(0))));
 

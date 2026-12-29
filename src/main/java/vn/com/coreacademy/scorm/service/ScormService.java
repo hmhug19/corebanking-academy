@@ -290,7 +290,8 @@ public class ScormService {
             if (preview) throw denied();
             return;
         }
-        if (preview ? !canManage(lecture, actor) : !canStudy(lecture, actor)) throw denied();
+        boolean allowed = preview ? canManage(lecture, actor) || coauthors(lecture, actor) : canStudy(lecture, actor);
+        if (!allowed) throw denied();
     }
 
     /** An enrollment is the authority for studying a linked package, including shared courses across units. */
@@ -328,7 +329,12 @@ public class ScormService {
     }
 
     private void requireRead(PackageRow p, Actor actor) {
-        if (!canManage(p, actor) && !canStudy(p, actor)) throw denied();
+        if (!canManage(p, actor) && !canStudy(p, actor) && !coauthors(p, actor)) throw denied();
+    }
+
+    /** Người viết một khóa xem được bài giảng đang dùng trong khóa đó, kể cả khi người khác tải lên. */
+    private boolean coauthors(PackageRow p, Actor actor) {
+        return learning.coursesUsingScorm(p.id()).stream().anyMatch(course -> access.canWrite(actor, course));
     }
 
     private boolean canManage(PackageRow p, Actor actor) {

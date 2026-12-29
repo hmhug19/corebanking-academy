@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import vn.com.coreacademy.common.persistence.IdCount;
 import vn.com.coreacademy.identity.entity.UserAccount;
 import vn.com.coreacademy.identity.repository.custom.UserRepositoryCustom;
+import vn.com.coreacademy.identity.repository.projection.CourseAuthorRow;
 import vn.com.coreacademy.identity.repository.projection.LearningPersonRow;
 import vn.com.coreacademy.identity.repository.projection.TeamMemberPreview;
 
@@ -39,6 +40,61 @@ public interface UserRepository extends JpaRepository<UserAccount, String>, User
     List<LearningPersonRow> findLearningCandidates(@Param("kind") String kind,
         @Param("userIds") Collection<String> userIds, @Param("orgIds") Collection<Long> orgIds,
         @Param("teamId") Long teamId, Pageable pageable);
+
+    /**
+     * Người soạn được trong một đơn vị: giảng viên hoặc quản trị đang hoạt động thuộc chính đơn vị đó, có quyền trên
+     * khóa của mình, của nhóm mình hoặc của đơn vị. managingOrgs là đơn vị và các cấp trên của nó.
+     */
+    @Query("""
+        select u.id
+        from UserAccount u
+        where u.id in :ids and u.orgId = :org and u.status = ACTIVE and u.mustChangePassword = false
+          and exists (
+            select g.id from RoleAssignment g
+            where g.user.id = u.id and g.active = true and g.role.active = true
+              and g.role.code in ('ADMIN', 'INSTRUCTOR')
+              and (g.scopeType = OWN or g.scopeType = GLOBAL
+                or (g.scopeType = TEAM and g.teamId = u.teamId)
+                or (g.scopeType = ORG and g.orgId in :managingOrgs))
+          )
+        """)
+    List<String> findAuthorIds(@Param("ids") Collection<String> ids, @Param("org") Long orgId,
+        @Param("managingOrgs") Collection<Long> managingOrgs);
+
+    /**
+     * Người có thể mời cùng soạn một khóa: như {@link #findAuthorIds} nhưng chưa quản lý khóa (không có quyền cả đơn
+     * vị, cả nhóm sở hữu, và không phải chủ khóa). userId rỗng là tìm mọi người; term rỗng là không lọc.
+     */
+    @Query("""
+        select u.id as id, u.fullName as fullName, t.name as teamName
+        from UserAccount u left join Team t on t.id = u.teamId
+        where u.orgId = :org and u.status = ACTIVE and u.mustChangePassword = false
+          and u.id not in :excluded
+          and (:userId = '' or u.id = :userId)
+          and (:term = '' or lower(u.fullName) like :term escape '!' or lower(u.id) like :term escape '!'
+            or lower(t.name) like :term escape '!')
+          and exists (
+            select g.id from RoleAssignment g
+            where g.user.id = u.id and g.active = true and g.role.active = true
+              and g.role.code in ('ADMIN', 'INSTRUCTOR')
+              and (g.scopeType = OWN or (g.scopeType = TEAM and g.teamId = u.teamId))
+          )
+          and not exists (
+            select g.id from RoleAssignment g
+            where g.user.id = u.id and g.active = true and g.role.active = true
+              and ((g.role.code = 'SUPER_ADMIN' and g.scopeType = GLOBAL)
+                or (g.role.code in ('ADMIN', 'INSTRUCTOR')
+                  and (g.scopeType = GLOBAL
+                    or (g.scopeType = ORG and g.orgId in :managingOrgs)
+                    or (g.scopeType = TEAM and g.teamId = :ownerTeam)
+                    or (g.scopeType = OWN and u.id = :owner))))
+          )
+        order by u.fullName, u.id
+        """)
+    List<CourseAuthorRow> findInvitableAuthors(@Param("org") Long orgId, @Param("ownerTeam") Long ownerTeam,
+        @Param("owner") String owner, @Param("managingOrgs") Collection<Long> managingOrgs,
+        @Param("excluded") Collection<String> excluded, @Param("userId") String userId, @Param("term") String term,
+        Pageable pageable);
 
     long countByOrgId(Long orgId);
 

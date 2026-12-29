@@ -17,9 +17,8 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
-import org.jsoup.safety.Cleaner;
-import org.jsoup.safety.Safelist;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.audit.service.IdentityAuditService;
@@ -39,8 +38,8 @@ import vn.com.coreacademy.learning.constants.LearningCodes.MediaMime;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.Requirement;
 import vn.com.coreacademy.learning.constants.LearningCodes.RevisionState;
-import vn.com.coreacademy.learning.constants.LearningCodes.ScormCompletion;
 import vn.com.coreacademy.learning.constants.LearningLimits;
+import vn.com.coreacademy.learning.dto.DraftSignal;
 import vn.com.coreacademy.learning.dto.LearningDetails;
 import vn.com.coreacademy.learning.dto.LearningRequests;
 import vn.com.coreacademy.learning.dto.LearningViews;
@@ -62,9 +61,7 @@ import vn.com.coreacademy.learning.entity.ProcessStep;
 import vn.com.coreacademy.learning.entity.TrainingField;
 import vn.com.coreacademy.learning.entity.TrainingProgram;
 import vn.com.coreacademy.learning.exception.LearningResponseCode;
-import vn.com.coreacademy.learning.mapper.FlowModelJson;
 import vn.com.coreacademy.learning.mapper.LearningMapper;
-import vn.com.coreacademy.learning.mapper.LessonBlockJson;
 import vn.com.coreacademy.learning.mapper.RoleplayModelJson;
 import vn.com.coreacademy.learning.repository.LearningRepository;
 
@@ -72,16 +69,6 @@ import vn.com.coreacademy.learning.repository.LearningRepository;
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class LearningContentService {
-    private static final Cleaner LESSON_HTML = new Cleaner(new Safelist()
-        .addTags("p", "div", "br", "h2", "h3", "h4", "ul", "ol", "li", "blockquote", "pre", "code",
-            "b", "strong", "i", "em", "u", "s", "strike", "a", "table", "caption", "thead", "tbody",
-            "tfoot", "tr", "th", "td", "img")
-        .addAttributes("td", "colspan", "rowspan")
-        .addAttributes("th", "colspan", "rowspan")
-        .addAttributes("img", "data-asset-id", "alt")
-        .addAttributes("a", "href")
-        .addProtocols("a", "href", "https", "http"));
-
     private final LearningRepository repository;
     private final LearningAccessPolicy access;
     private final LearningIdentityService identity;
@@ -92,6 +79,8 @@ public class LearningContentService {
     private final LearningQuizDirectory quizzes;
     private final LearningScormDirectory scorm;
     private final LearningAiOwnership aiOwnership;
+    private final LearningDraftTree tree;
+    private final DraftTexts draftTexts;
 
     /**
      * Tạo định danh khóa và bản nháp đầu tiên; không lấy owner/actor từ payload.
@@ -142,11 +131,14 @@ public class LearningContentService {
     public LearningDetails.CourseDetail get(Long courseId, Long revisionId) {
         var actor = access.actor();
         Course course = repository.require(Course.class, courseId);
-        access.requireManage(actor, course);
+        access.requireWrite(actor, course);
         return authoredDetail(course, selectRevision(course, revisionId));
     }
 
-    /** PUT thay toàn bộ cây draft; ID chương/bài/khối nháp được cấp lại và thứ tự lấy từ mảng payload. */
+    /**
+     * PUT gửi cả cây draft; thứ tự lấy từ mảng payload. Chương/bài/khối có ID được sửa tại chỗ và chỉ ghi khi đổi,
+     * không có ID là dòng mới, dòng không được gửi lại bị xóa (xem {@link LearningDraftTree}).
+     */
     @Transactional
     public LearningDetails.CourseDetail saveDraft(Long courseId, Long revisionId,
                                                   LearningRequests.DraftRequest request) {
@@ -159,6 +151,7 @@ public class LearningContentService {
         CourseRevision revision = repository.require(CourseRevision.class, revisionId);
         requireDraft(course, revision);
         version(revision, request.expectedVersion());
+        draftTexts.requireNone(revisionId);
 
         // Bước 2: kiểm tra và thay cây draft bằng nội dung mới; khóa do AI viết giữ trạng thái từng bài.
         var aiBefore = aiOwnership.snapshot(revision.getId());
@@ -173,9 +166,134 @@ public class LearningContentService {
 
         // Bước 3: audit và flush trong cùng transaction để caller nhận version mới dùng lần lưu sau.
         record(actor.person().id(), AuditAction.DRAFT_SAVED, course);
+        draftSaved(revision, actor.person().id());
+        return authoredDetail(course, revision);
+    }
+
+    /**
+     * Lưu một bài theo version của chính bài, nên hai người sửa hai bài không từ chối nhau. Mọi kiểm tra của lưu cả
+     * bản nháp vẫn áp dụng, gồm giới hạn khối và mã Kịch bản tính trên cả khóa.
+     */
+    @Transactional
+    public void saveLesson(Long courseId, Long revisionId, Long lessonId, LearningRequests.LessonRequest request) {
+        var actor = access.actor();
+        Course course = lockedDraft(courseId, revisionId);
+        CourseRevision revision = repository.require(CourseRevision.class, revisionId);
+        CourseLesson lesson = requireLesson(revisionId, lessonId);
+        version(lesson, request.expectedVersion());
+        LearningRequests.LessonInput input = tree.keepTexts(lessonId, request.lesson(),
+            draftTexts.lockLesson(revisionId, lessonId));
+        if (input.lessonId() != null && !input.lessonId().equals(lessonId)) {
+            throw new BusinessException(LearningResponseCode.INVALID_REFERENCE);
+        }
+
+        if (repository.blocksOutside(revisionId, lessonId) + input.blocks().size()
+            > LearningLimits.MAX_BLOCKS_PER_COURSE) {
+            throw tooLarge("lesson.blocks");
+        }
+        validateLesson(course, input, new HashSet<>(repository.roleplayKeysOutside(revisionId, lessonId)));
+
+        var aiBefore = aiOwnership.snapshot(revisionId);
+        if (!tree.writeOne(lesson, input, actor.person().id())) {
+            return;
+        }
+        if (aiBefore != null) {
+            aiOwnership.reconcile(lesson, aiBefore, input, actor.person().id());
+        }
+        removeDeletedTexts(revisionId);
+        record(actor.person().id(), AuditAction.DRAFT_SAVED, course);
+        draftSaved(revision, actor.person().id());
+    }
+
+    /** Lưu thông tin khóa, chương, thứ tự bài và điều kiện hoàn thành theo version của cấu trúc. */
+    @Transactional
+    public void saveStructure(Long courseId, Long revisionId, LearningRequests.StructureRequest request) {
+        var actor = access.actor();
+        Course course = lockedDraft(courseId, revisionId);
+        CourseRevision revision = repository.require(CourseRevision.class, revisionId);
+        if (revision.getStructureVersion() != request.expectedStructureVersion()) {
+            throw new BusinessException(LearningResponseCode.CONFLICT);
+        }
+        LearningRequests.DraftContent content = request.content();
+        if (!access.canManage(actor, course)) {
+            requireInfoUnchanged(revision, content);
+        }
+        var aiBefore = aiOwnership.snapshot(revisionId);
+        if (aiBefore != null) {
+            aiOwnership.requireStructureAllowed(revisionId, aiBefore, content);
+        }
+
+        var finalQuiz = validateInfo(course, revision, content);
+        Set<Long> deleted = tree.writeStructure(revisionId, request, actor.person().id());
+        removeLessonResources(revisionId, deleted);
+        removeDeletedTexts(revisionId);
+        writeInfo(revision, content, finalQuiz.orElse(null), actor.person().id());
+        if (aiBefore != null) {
+            repository.flush();
+            aiOwnership.reconcileStructure(revisionId, actor.person().id());
+        }
+        record(actor.person().id(), AuditAction.DRAFT_SAVED, course);
+        draftSaved(revision, actor.person().id());
+    }
+
+    private void removeDeletedTexts(Long revisionId) {
+        repository.flush();
+        draftTexts.removeDeleted(revisionId);
+    }
+
+    /** Người cùng soạn sửa được chương, bài và thứ tự, còn thông tin khóa và điều kiện hoàn thành thì chỉ đọc. */
+    private void requireInfoUnchanged(CourseRevision revision, LearningRequests.DraftContent content) {
+        CourseCompletionRule rule = repository.rules(revision.getId()).get(0);
+        List<String> objectives = repository.objectives(revision.getId()).stream()
+            .map(CourseObjective::getDescription).toList();
+        boolean same = Objects.equals(revision.getProgramId(), content.programId())
+            && Objects.equals(revision.getModuleId(), content.moduleId())
+            && sameText(revision.getTitle(), content.title())
+            && sameText(revision.getSummary(), content.summary())
+            && sameText(revision.getLevel(), content.level())
+            && Objects.equals(revision.getDefaultRequirement(), content.defaultRequirement())
+            && Objects.equals(revision.getCoverAssetId(), content.coverAssetId())
+            && sameText(revision.getCoverIcon(), content.coverIcon())
+            && sameText(revision.getCoverColor(), content.coverColor())
+            && rule.getRewardPoints() == content.rewardPoints()
+            && Objects.equals(finalQuizId(revision.getId()), content.finalQuizId())
+            && objectives.equals(content.objectives());
+        if (!same) {
+            throw new AccessDeniedException("Course information is read-only for a co-author");
+        }
+    }
+
+    private static boolean sameText(String stored, String sent) {
+        return Objects.requireNonNullElse(stored, "").equals(Objects.requireNonNullElse(sent, ""));
+    }
+
+    /** Bản nháp mà người gọi được viết, sau khi đã giữ khóa ghi. */
+    private Course lockedDraft(Long courseId, Long revisionId) {
+        Course course = repository.require(Course.class, courseId);
+        access.requireWrite(access.actor(), course);
+        writeLock.acquire();
+        repository.refresh(course);
+        CourseRevision revision = repository.require(CourseRevision.class, revisionId);
+        repository.refresh(revision);
+        requireDraft(course, revision);
+        return course;
+    }
+
+    private CourseLesson requireLesson(Long revisionId, Long lessonId) {
+        CourseLesson lesson = repository.require(CourseLesson.class, lessonId);
+        if (!repository.require(CourseChapter.class, lesson.getChapterId()).getRevisionId().equals(revisionId)) {
+            throw new BusinessException(LearningResponseCode.NOT_FOUND);
+        }
+        return lesson;
+    }
+
+    /** Ghi ai vừa lưu nháp và lúc nào, rồi tăng version để mọi trang mở từ trước nhận ra bản nháp đã đổi. */
+    private void draftSaved(CourseRevision revision, String actor) {
+        revision.markSaved();
+        repository.save(revision, actor);
         repository.flush();
         repository.incrementVersion(revision);
-        return authoredDetail(course, revision);
+        repository.signal(new DraftSignal(DraftSignal.Kind.SAVED, revision.getId(), revision.getRowVersion()));
     }
 
     /** Gắn đề sau khi Assessment đã ghi cấu hình và pool, không ghi lại toàn bộ cây bài học lần thứ hai. */
@@ -189,15 +307,43 @@ public class LearningContentService {
         CourseRevision revision = repository.require(CourseRevision.class, revisionId);
         requireDraft(course, revision);
         version(revision, expectedVersion);
-        var quiz = validateFinalQuiz(course, quizId);
-        CourseCompletionRule rule = repository.rules(revisionId).get(0);
-        rule.setFinalQuizId(quizId);
-        repository.save(rule, actor.person().id());
-        writeFinalAssessment(revision, quiz.orElse(null), actor.person().id());
-        repository.flush();
-        repository.incrementVersion(revision);
-        record(actor.person().id(), AuditAction.DRAFT_SAVED, course);
+        linkFinalExam(course, revision, quizId, actor.person().id());
         return authoredDetail(course, revision);
+    }
+
+    /**
+     * Gắn đề vào một bài theo ID, hoặc làm bài thi cuối khi lessonId null. Từ chối khi chỗ đó không còn giữ đề mà
+     * trang đang hiện (replacedQuizId), để hai người cùng tạo đề không lặng lẽ thay đề của nhau.
+     */
+    @Transactional
+    public void attachExam(Long courseId, Long revisionId, Long lessonId, Long replacedQuizId, Long quizId) {
+        String actor = access.actor().person().id();
+        Course course = lockedDraft(courseId, revisionId);
+        CourseRevision revision = repository.require(CourseRevision.class, revisionId);
+        Long linked = lessonId == null ? finalQuizId(revisionId) : requireLesson(revisionId, lessonId).getQuizId();
+        if (!Objects.equals(linked, replacedQuizId)) {
+            throw new BusinessException(LearningResponseCode.CONFLICT);
+        }
+        if (lessonId == null) {
+            access.requireManage(access.actor(), course);
+            linkFinalExam(course, revision, quizId, actor);
+        } else {
+            linkLessonQuiz(course, revision, requireLesson(revisionId, lessonId), quizId, actor);
+        }
+    }
+
+    private void linkFinalExam(Course course, CourseRevision revision, Long quizId, String actor) {
+        var quiz = validateFinalQuiz(course, quizId);
+        CourseCompletionRule rule = repository.rules(revision.getId()).get(0);
+        if (!Objects.equals(rule.getFinalQuizId(), quizId)) {
+            // Cấu trúc giữ lựa chọn bài thi cuối: trang còn hiện đề cũ không được lưu đè lựa chọn mới.
+            revision.markStructureSaved();
+        }
+        rule.setFinalQuizId(quizId);
+        repository.save(rule, actor);
+        writeFinalAssessment(revision, quiz.orElse(null), actor);
+        draftSaved(revision, actor);
+        record(actor, AuditAction.DRAFT_SAVED, course);
     }
 
     /** Gắn đề vừa tạo vào bài học của cây nháp đã ghi trong cùng transaction. */
@@ -209,9 +355,6 @@ public class LearningContentService {
             throw BusinessException.validation("lessonTarget", "INVALID_VALUE", "Không tìm thấy bài học trong bản nháp.");
         }
         var selected = saved.chapters().get(chapterIndex).lessons().get(lessonIndex).lesson();
-        if (!LessonType.QUIZ.equals(selected.lessonType())) {
-            throw BusinessException.validation("lessonTarget", "INVALID_VALUE", "Chọn bài học loại bài kiểm tra.");
-        }
         var actor = access.actor();
         Course course = repository.require(Course.class, saved.course().id());
         access.requireManage(actor, course);
@@ -219,32 +362,68 @@ public class LearningContentService {
         CourseRevision revision = repository.require(CourseRevision.class, saved.revision().id());
         requireDraft(course, revision);
         version(revision, saved.revision().rowVersion());
+        linkLessonQuiz(course, revision, repository.require(CourseLesson.class, selected.id()), quizId,
+            actor.person().id());
+        return authoredDetail(course, revision);
+    }
+
+    private void linkLessonQuiz(Course course, CourseRevision revision, CourseLesson lesson, Long quizId,
+                                String actor) {
+        if (!LessonType.QUIZ.equals(lesson.getLessonType())) {
+            throw BusinessException.validation("lessonTarget", "INVALID_VALUE", "Chọn bài học loại bài kiểm tra.");
+        }
         var quiz = quizzes.find(quizId);
         if (quiz.isEmpty() || quiz.get().deleted() || !course.getId().equals(quiz.get().courseId())) {
             throw new BusinessException(LearningResponseCode.QUIZ_INVALID);
         }
-        CourseLesson lesson = repository.require(CourseLesson.class, selected.id());
         lesson.setQuizId(quizId);
-        repository.save(lesson, actor.person().id());
-        repository.flush();
-        repository.incrementVersion(revision);
-        return authoredDetail(course, revision);
+        repository.save(lesson, actor);
+        draftSaved(revision, actor);
     }
 
     /**
      * Kiểm tra rồi ghi toàn bộ nội dung nháp vào revision; dùng chung cho lưu nháp và tạo khóa kèm nháp.
-     * Lỗi bất kỳ ném ngoại lệ trước khi cây cũ bị thay, transaction của caller sẽ rollback.
+     * Lỗi bất kỳ ném ngoại lệ và transaction của caller rollback toàn bộ.
      */
     void applyDraft(Course course, CourseRevision revision, LearningRequests.DraftContent draft,
                             String actor) {
-        // Bước 1: kiểm tra danh mục và quy mô.
+        // Bước 1: kiểm tra thông tin khóa, quy mô, tệp và quy tắc khối trước khi thay cây.
+        var finalQuiz = validateInfo(course, revision, draft);
+        Set<String> roleplayKeys = new HashSet<>();
+        draft.chapters().forEach(chapter -> chapter.lessons()
+            .forEach(lesson -> validateLesson(course, lesson, roleplayKeys)));
+
+        // Bước 2: chỉ ghi cây draft, không đụng các revision published/enrollment/progress lịch sử.
+        removeLessonResources(revision.getId(), tree.write(revision.getId(), draft, actor));
+        writeInfo(revision, draft, finalQuiz.orElse(null), actor);
+    }
+
+    private void removeLessonResources(Long revisionId, Set<Long> deletedLessons) {
+        if (!deletedLessons.isEmpty()) {
+            resourceExtensions.forEach(extension -> extension.removeLessonResources(revisionId, deletedLessons));
+        }
+    }
+
+    /** Kiểm tra bài và mọi khối của bài; roleplayKeys là các mã Kịch bản đã dùng ở phần còn lại của khóa. */
+    private void validateLesson(Course course, LearningRequests.LessonInput lesson, Set<String> roleplayKeys) {
+        validateLessonInput(course, lesson);
+        for (var block : lesson.blocks()) {
+            validateBlockInput(course, block);
+            if (block.roleplay() != null && !roleplayKeys.add(block.roleplay().key())) {
+                throw BusinessException.validation("roleplay.key", "DUPLICATE",
+                    "Hai khối trong khóa không được dùng chung một mã kịch bản.");
+            }
+        }
+    }
+
+    /** Kiểm tra danh mục, quy mô, bài thi cuối và ảnh bìa; trả bài thi cuối được chọn. */
+    private Optional<LearningQuizDirectory.QuizRef> validateInfo(Course course, CourseRevision revision,
+                                                                 LearningRequests.DraftContent draft) {
         validateCatalog(course, draft.programId(), draft.moduleId(), false);
         if (draft.programId() != null && !Objects.equals(draft.programId(), revision.getProgramId())) {
             access.requireUsableProgram(access.actor(), repository.require(TrainingProgram.class, draft.programId()));
         }
         validateDraftSize(draft);
-
-        // Bước 2: kiểm tra tệp/quy tắc khối trước khi thay cây; lỗi bất kỳ rollback toàn bộ.
         var finalQuiz = validateFinalQuiz(course, draft.finalQuizId());
         if (draft.coverAssetId() != null) {
             LearningAsset cover = usableAsset(course, draft.coverAssetId());
@@ -252,22 +431,11 @@ public class LearningContentService {
                 throw new BusinessException(LearningResponseCode.ASSET_INVALID);
             }
         }
-        Set<String> roleplayKeys = new HashSet<>();
-        for (var chapter : draft.chapters()) {
-            for (var lesson : chapter.lessons()) {
-                validateLessonInput(course, lesson);
-                for (var block : lesson.blocks()) {
-                    validateBlockInput(course, block);
-                    if (block.roleplay() != null && !roleplayKeys.add(block.roleplay().key())) {
-                        throw BusinessException.validation("roleplay.key", "DUPLICATE",
-                            "Hai khối trong khóa không được dùng chung một mã kịch bản.");
-                    }
-                }
-            }
-        }
+        return finalQuiz;
+    }
 
-        // Bước 3: chỉ xóa cây draft, không đụng các revision published/enrollment/progress lịch sử.
-        clearDraftTree(revision.getId());
+    private void writeInfo(CourseRevision revision, LearningRequests.DraftContent draft,
+                           LearningQuizDirectory.QuizRef finalQuiz, String actor) {
         revision.setProgramId(draft.programId());
         revision.setModuleId(draft.moduleId());
         revision.setTitle(draft.title());
@@ -277,13 +445,13 @@ public class LearningContentService {
         revision.setCoverAssetId(draft.coverAssetId());
         revision.setCoverIcon(draft.coverIcon());
         revision.setCoverColor(draft.coverColor());
+        revision.markStructureSaved();
         repository.save(revision, actor);
-        writeTree(revision, draft, actor);
         CourseCompletionRule rule = repository.rules(revision.getId()).get(0);
         rule.setRewardPoints(draft.rewardPoints());
         rule.setFinalQuizId(draft.finalQuizId());
         repository.save(rule, actor);
-        writeFinalAssessment(revision, finalQuiz.orElse(null), actor);
+        writeFinalAssessment(revision, finalQuiz, actor);
     }
 
     /**
@@ -337,7 +505,9 @@ public class LearningContentService {
         CourseRevision revision = repository.require(CourseRevision.class, revisionId);
         requireDraft(course, revision);
         version(revision, request.expectedVersion());
+        draftTexts.publish(revisionId);
         publishLessonQuizzes(course, revisionId);
+        publishFinalExam(course, revisionId);
         requirePublishable(course, revision);
         resourceExtensions.forEach(extension -> extension.validateBeforePublish(revisionId));
         // Nội dung do AI tạo chỉ xuất bản được khi người xuất bản xác nhận đã rà soát; ghi lại ai và khi nào.
@@ -368,15 +538,17 @@ public class LearningContentService {
             record(actor.person().id(), AuditAction.COURSE_PUBLISHED, course);
         }
         repository.flush();
+        repository.signal(new DraftSignal(DraftSignal.Kind.PUBLISHED, revisionId, 0));
         return authoredDetail(course, revision);
     }
 
     @Transactional
     public LearningDetails.CourseDetail draft(Long courseId) {
-        // Bước 1: trả draft đang có để retry không tạo hai bản nháp cho cùng khóa.
+        // Bước 1: trả draft đang có để retry không tạo hai bản nháp cho cùng khóa. Người cùng soạn cũng mở được bản
+        // nháp mới sau khi khóa vừa xuất bản: bản nháp chưa tới học viên nào.
         var actor = access.actor();
         Course course = repository.require(Course.class, courseId);
-        access.requireManage(actor, course);
+        access.requireWrite(actor, course);
         writeLock.acquire();
         repository.refresh(course);
         var revisions = repository.revisions(courseId);
@@ -479,16 +651,37 @@ public class LearningContentService {
      * Nhập vai chứa đáp án nên không có trong cây này, chỉ có cờ {@code hasRoleplay}.
      */
     public LearningDetails.CourseDetail detail(Course course, CourseRevision revision) {
-        return detail(course, revision, mapper::view);
+        return detail(course, revision, mapper::view, mapper::view);
     }
 
-    /** Cây kèm Kịch bản Nhập vai, chỉ cho người soạn khóa và việc nhân bản nội dung. */
+    /** Cây kèm Kịch bản Nhập vai và tên người sửa, chỉ cho người soạn khóa và việc nhân bản nội dung. */
     private LearningDetails.CourseDetail authoredDetail(Course course, CourseRevision revision) {
-        return detail(course, revision, block -> LearningViews.LessonBlockView.authored(mapper.view(block),
-            RoleplayModelJson.read(block.getRoleplayModel())));
+        Set<Long> typedIn = draftTexts.editedLessons(revision.getId());
+        Predicate<CourseLesson> untouched = lesson -> lesson.untouchedCopy() && !typedIn.contains(lesson.getId());
+        List<CourseLesson> edited = repository.lessons(revision.getId()).stream().filter(untouched.negate()).toList();
+        Set<String> editorIds = edited.stream().map(CourseLesson::getUpdatedBy).collect(Collectors.toSet());
+        editorIds.add(revision.getUpdatedBy());
+        Map<String, String> editors = identity.fullNames(editorIds);
+        var detail = detail(course, revision, lesson -> LearningViews.CourseLessonView.authored(mapper.view(lesson),
+                untouched.test(lesson) ? null : editors.get(lesson.getUpdatedBy())),
+            block -> LearningViews.LessonBlockView.authored(mapper.view(block),
+                RoleplayModelJson.read(block.getRoleplayModel())));
+        return new LearningDetails.CourseDetail(detail.course(), LearningViews.CourseRevisionView.authored(
+            detail.revision(), editors.get(revision.getUpdatedBy())), detail.objectives(), detail.chapters(),
+            detail.completionRule(), detail.finalQuizId(), authoring(course, revision));
+    }
+
+    /** Tên chương trình đi kèm vì danh mục của người cùng soạn không có chương trình của nhóm khác. */
+    private LearningViews.CourseAuthoringView authoring(Course course, CourseRevision revision) {
+        return new LearningViews.CourseAuthoringView(access.canManage(access.actor(), course),
+            revision.getProgramId() == null ? null
+                : repository.require(TrainingProgram.class, revision.getProgramId()).getName(),
+            revision.getModuleId() == null ? null
+                : repository.require(BusinessModule.class, revision.getModuleId()).getName());
     }
 
     private LearningDetails.CourseDetail detail(Course course, CourseRevision revision,
+                                                Function<CourseLesson, LearningViews.CourseLessonView> lessonView,
                                                 Function<LessonBlock, LearningViews.LessonBlockView> blockView) {
         if (!course.getId().equals(revision.getCourseId())) {
             throw new BusinessException(LearningResponseCode.INVALID_REFERENCE);
@@ -514,14 +707,18 @@ public class LearningContentService {
         var lessonsByChapter = lessons.stream().collect(Collectors.groupingBy(CourseLesson::getChapterId));
         var tree = chapters.stream().map(chapter -> new LearningDetails.ChapterDetail(mapper.view(chapter),
             lessonsByChapter.getOrDefault(chapter.getId(), List.of()).stream()
-                .map(lesson -> new LearningDetails.LessonDetail(mapper.view(lesson),
+                .map(lesson -> new LearningDetails.LessonDetail(lessonView.apply(lesson),
                     blocksByLesson.getOrDefault(lesson.getId(), List.of()))).toList())).toList();
         var rules = repository.rules(revision.getId());
         return new LearningDetails.CourseDetail(mapper.view(course), mapper.view(revision),
             repository.objectives(revision.getId()).stream().map(mapper::view).toList(), tree,
-            rules.isEmpty() ? null : mapper.view(rules.get(0)),
-            repository.finalAssessment(revision.getId()).map(CourseAssessment::getAssessmentRevisionId)
-                .orElse(rules.isEmpty() ? null : rules.get(0).getFinalQuizId()));
+            rules.isEmpty() ? null : mapper.view(rules.get(0)), finalQuizId(revision.getId()));
+    }
+
+    private Long finalQuizId(Long revisionId) {
+        return repository.finalAssessment(revisionId).map(CourseAssessment::getAssessmentRevisionId)
+            .orElseGet(() -> repository.rules(revisionId).stream().findFirst()
+                .map(CourseCompletionRule::getFinalQuizId).orElse(null));
     }
 
     public CourseRevision selectRevision(Course course, Long revisionId) {
@@ -604,10 +801,14 @@ public class LearningContentService {
             .mapToLong(l -> l.blocks().size()).sum();
         if (lessons > LearningLimits.MAX_LESSONS_PER_COURSE
             || blocks > LearningLimits.MAX_BLOCKS_PER_COURSE) {
-            throw BusinessException.validation("chapters", "OUT_OF_RANGE",
-                "Tối đa %d bài và %d khối mỗi khóa.".formatted(
-                    LearningLimits.MAX_LESSONS_PER_COURSE, LearningLimits.MAX_BLOCKS_PER_COURSE));
+            throw tooLarge("chapters");
         }
+    }
+
+    private static BusinessException tooLarge(String field) {
+        return BusinessException.validation(field, "OUT_OF_RANGE",
+            "Tối đa %d bài và %d khối mỗi khóa.".formatted(
+                LearningLimits.MAX_LESSONS_PER_COURSE, LearningLimits.MAX_BLOCKS_PER_COURSE));
     }
 
     /**
@@ -733,9 +934,7 @@ public class LearningContentService {
                     && (MediaType.APPLICATION_PDF_VALUE.equals(asset.getMimeType())
                         || asset.getMimeType().startsWith(MediaMime.OFFICE_PREFIX));
                 case BlockType.PROCESS -> Set.of(AssetUsage.ATTACHMENT, AssetUsage.IMAGE).contains(link.usage());
-                case BlockType.TEXT -> AssetUsage.IMAGE.equals(link.usage())
-                    && Set.of(MediaType.IMAGE_PNG_VALUE, MediaType.IMAGE_JPEG_VALUE, MediaMime.IMAGE_WEBP)
-                        .contains(asset.getMimeType());
+                case BlockType.TEXT -> AssetUsage.IMAGE.equals(link.usage()) && isTextImage(asset);
                 default -> false;
             };
             if (!matches) {
@@ -824,12 +1023,39 @@ public class LearningContentService {
         return asset;
     }
 
+    /** Ảnh dùng trong chữ của bài phải là ảnh đã sẵn sàng của đơn vị sở hữu khóa. */
+    void requireTextImage(Course course, Long assetId) {
+        if (!isTextImage(usableAsset(course, assetId))) {
+            throw new BusinessException(LearningResponseCode.ASSET_INVALID);
+        }
+    }
+
+    private static boolean isTextImage(LearningAsset asset) {
+        return Set.of(MediaType.IMAGE_PNG_VALUE, MediaType.IMAGE_JPEG_VALUE, MediaMime.IMAGE_WEBP)
+            .contains(asset.getMimeType());
+    }
+
     private void publishLessonQuizzes(Course course, Long revisionId) {
         repository.lessons(revisionId).stream()
             .filter(lesson -> LessonType.QUIZ.equals(lesson.getLessonType()) && lesson.getQuizId() != null)
             .map(CourseLesson::getQuizId)
             .distinct()
-            .forEach(quizId -> quizzes.publishDraftLessonQuiz(course.getId(), quizId));
+            .forEach(quizId -> quizzes.publishDraftQuiz(course.getId(), quizId));
+    }
+
+    /** Bài thi cuối còn nháp được xuất bản cùng khóa: khóa bị từ chối thì đề cũng vẫn là nháp. */
+    private void publishFinalExam(Course course, Long revisionId) {
+        Long quizId = finalQuizId(revisionId);
+        if (quizId == null) {
+            return;
+        }
+        try {
+            quizzes.publishDraftQuiz(course.getId(), quizId);
+        } catch (BusinessException e) {
+            // Nói rõ lý do nằm ở bài thi cuối để trang mở đúng bước; giao dịch vẫn bị hủy vì lỗi được ném tiếp.
+            throw BusinessException.field(LearningResponseCode.FINAL_EXAM_UNPUBLISHED, "finalQuizId",
+                "INVALID_VALUE", e.getMessage());
+        }
     }
 
     private void requirePublishable(Course course, CourseRevision revision) {
@@ -924,114 +1150,6 @@ public class LearningContentService {
         }
     }
 
-    private void clearDraftTree(Long revisionId) {
-        repository.steps(revisionId).forEach(repository::remove);
-        repository.assetLinks(revisionId).forEach(repository::remove);
-        repository.blocks(revisionId).forEach(repository::remove);
-        repository.lessons(revisionId).forEach(repository::remove);
-        repository.chapters(revisionId).forEach(repository::remove);
-        repository.objectives(revisionId).forEach(repository::remove);
-    }
-
-    private void writeTree(CourseRevision revision, LearningRequests.DraftContent request, String actor) {
-        for (int i = 0; i < request.objectives().size(); i++) {
-            CourseObjective objective = new CourseObjective();
-            objective.setRevisionId(revision.getId());
-            objective.setDescription(request.objectives().get(i));
-            objective.setSortNo(i);
-            repository.save(objective, actor);
-        }
-        for (int ci = 0; ci < request.chapters().size(); ci++) {
-            var chapterInput = request.chapters().get(ci);
-            CourseChapter chapter = new CourseChapter();
-            chapter.setRevisionId(revision.getId());
-            chapter.setTitle(chapterInput.title());
-            chapter.setSortNo(ci);
-            repository.save(chapter, actor);
-            for (int li = 0; li < chapterInput.lessons().size(); li++) {
-                var lessonInput = chapterInput.lessons().get(li);
-                CourseLesson lesson = new CourseLesson();
-                lesson.setChapterId(chapter.getId());
-                lesson.setTitle(lessonInput.title());
-                lesson.setLessonType(lessonInput.lessonType());
-                lesson.setEstimatedDurationSeconds(lessonInput.estimatedDurationSeconds());
-                lesson.setIsRequired(lessonInput.isRequired());
-                lesson.setSortNo(li);
-                lesson.setQuizId(lessonInput.quizId());
-                lesson.setScormPackageId(lessonInput.scormPackageId());
-                lesson.setScormCompletionRule(LessonType.SCORM.equals(lessonInput.lessonType())
-                    ? (lessonInput.scormCompletionRule() == null
-                        ? ScormCompletion.COMPLETED_OR_PASSED
-                        : lessonInput.scormCompletionRule()) : null);
-                repository.save(lesson, actor);
-                for (int bi = 0; bi < lessonInput.blocks().size(); bi++) {
-                    writeBlock(lesson.getId(), lessonInput.blocks().get(bi), bi, actor);
-                }
-            }
-        }
-    }
-
-    void writeBlock(Long lessonId, LearningRequests.BlockInput input, int sort, String actor) {
-        LessonBlock block = new LessonBlock();
-        block.setLessonId(lessonId);
-        block.setBlockType(input.blockType());
-        block.setTitle(input.title());
-        block.setBody(BodyFormat.HTML.equals(input.bodyFormat()) ? cleanLessonHtml(input.body()) : input.body());
-        block.setBodyFormat(input.bodyFormat());
-        block.setCompletionMode(input.completionMode());
-        block.setCompletionThreshold(input.completionThreshold());
-        block.setIsRequired(input.isRequired());
-        block.setSortNo(sort);
-        block.setVideoChapters(LessonBlockJson.chaptersColumn(input.videoChapters()));
-        block.setTranscript(LessonBlockJson.linesColumn(input.transcript()));
-        block.setAllowSeeking(input.allowSeeking());
-        block.setFlowModel(BlockType.FLOW.equals(input.blockType())
-            ? FlowModelJson.column(FlowModelRules.validated(input.flow())) : null);
-        block.setRoleplayModel(input.roleplay() == null ? null
-            : RoleplayModelJson.column(RoleplayRules.validated(input.roleplay())));
-        block.setMediaAssetId(input.assets().stream().filter(a -> AssetUsage.PRIMARY.equals(a.usage()))
-            .map(LearningRequests.AssetUse::assetId).findFirst().orElse(null));
-        repository.save(block, actor);
-        for (int i = 0; i < input.assets().size(); i++) {
-            var use = input.assets().get(i);
-            BlockAsset link = new BlockAsset();
-            link.setBlockId(block.getId());
-            link.setAssetId(use.assetId());
-            link.setUsage(use.usage());
-            link.setCaption(use.caption());
-            link.setAltText(use.altText());
-            link.setSortNo(i);
-            repository.save(link, actor);
-        }
-        for (int i = 0; i < input.steps().size(); i++) {
-            var inputStep = input.steps().get(i);
-            ProcessStep step = new ProcessStep();
-            step.setBlockId(block.getId());
-            step.setTitle(inputStep.title());
-            step.setDescription(inputStep.description());
-            step.setSortNo(i);
-            repository.save(step, actor);
-        }
-    }
-
-    private String cleanLessonHtml(String source) {
-        if (source == null || source.isBlank()) {
-            return null;
-        }
-        Document parsed = Jsoup.parseBodyFragment(source);
-        parsed.select("img").stream().filter(image -> !image.attr("data-asset-id").matches("[1-9][0-9]{0,17}"))
-            .forEach(org.jsoup.nodes.Element::remove);
-        Document cleaned = LESSON_HTML.clean(parsed);
-        for (var cell : cleaned.select("td,th")) {
-            for (String span : List.of("colspan", "rowspan")) {
-                String value = cell.attr(span);
-                if (!value.matches("[1-9][0-9]?|100")) cell.removeAttr(span);
-            }
-        }
-        cleaned.outputSettings().prettyPrint(false);
-        return cleaned.body().hasText() || !cleaned.select("img,table").isEmpty() ? cleaned.body().html() : null;
-    }
-
     private void cloneContent(Course course, CourseRevision source, CourseRevision target, String actor,
                               boolean keepQuizLinks) {
         var original = authoredDetail(repository.require(Course.class, source.getCourseId()), source);
@@ -1068,7 +1186,7 @@ public class LearningContentService {
             source.getCoverAssetId(), source.getCoverIcon(), source.getCoverColor(),
             original.objectives().stream().map(LearningViews.CourseObjectiveView::description).toList(), chapters,
             original.completionRule().rewardPoints(), keepQuizLinks ? original.finalQuizId() : null);
-        writeTree(target, payload, actor);
+        tree.write(target.getId(), payload, actor);
         repository.flush();
         var sourceLessons = repository.lessons(source.getId());
         var targetLessons = repository.lessons(target.getId());
@@ -1080,9 +1198,8 @@ public class LearningContentService {
             lessonIds.put(sourceLesson.getId(), targetLesson.getId());
             if (sameCourse) {
                 // Trỏ tới bài gốc đầu tiên, không phải bản sao liền trước (xem CourseLesson.sourceLessonId).
-                targetLesson.setSourceLessonId(sourceLesson.getSourceLessonId() != null
+                repository.linkSourceLesson(targetLesson, sourceLesson.getSourceLessonId() != null
                     ? sourceLesson.getSourceLessonId() : sourceLesson.getId());
-                repository.save(targetLesson, actor);
             }
         }
         resourceExtensions.forEach(extension -> extension.cloneResources(source.getId(), target.getId(), lessonIds));

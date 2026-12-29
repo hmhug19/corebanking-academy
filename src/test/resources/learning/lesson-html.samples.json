@@ -1,0 +1,136 @@
+{
+  "stored": [
+    {
+      "name": "đoạn, định dạng",
+      "stored": "<p>Chào <b>bạn</b>, <i>đây</i> là <u>bài</u> <s>cũ</s> <strike>xưa</strike> <strong><em>đậm nghiêng</em></strong></p>",
+      "saved": "<p>Chào <strong>bạn</strong>, <em>đây</em> là <u>bài</u> <s>cũ</s> <s>xưa</s> <strong><em>đậm nghiêng</em></strong></p>"
+    },
+    {
+      "name": "div của trình soạn cũ",
+      "stored": "<div>Dòng 1</div><div>Dòng 2<br></div><div><br></div><div><p>Trong div</p><ul><li>a</li></ul></div>",
+      "saved": "<p>Dòng 1</p><p>Dòng 2</p><p><br></p><p>Trong div</p><ul><li>a</li></ul>"
+    },
+    {
+      "name": "chữ trần",
+      "stored": "Chữ trần<br>dòng hai<p>đoạn</p>cuối",
+      "saved": "<p>Chữ trần<br>dòng hai</p><p>đoạn</p><p>cuối</p>"
+    },
+    {
+      "name": "tiêu đề",
+      "stored": "<h2>Một</h2><h3>Hai <code>x</code></h3><h4>Ba</h4>",
+      "saved": "<h2>Một</h2><h3>Hai <code>x</code></h3><h4>Ba</h4>"
+    },
+    {
+      "name": "danh sách lồng",
+      "stored": "<ul><li>A<ul><li>A1<ol><li>i</li></ol></li></ul></li><li><p>B</p><p>B2</p></li></ul>",
+      "saved": "<ul><li>A<ul><li>A1<ol><li>i</li></ol></li></ul></li><li><p>B</p><p>B2</p></li></ul>"
+    },
+    {
+      "name": "danh sách lồng sai chỗ",
+      "stored": "<ul><li>A</li><ul><li>A1</li></ul><li>B</li></ul>",
+      "saved": "<ul><li>A<ul><li>A1</li></ul></li><li>B</li></ul>"
+    },
+    {
+      "name": "danh sách bắt đầu bằng danh sách",
+      "stored": "<ul><li><ul><li>sâu</li></ul></li></ul>",
+      "saved": "<ul><li><ul><li>sâu</li></ul></li></ul>"
+    },
+    {
+      "name": "bảng gộp ô",
+      "stored": "<table><caption>Bảng <b>1</b></caption><thead><tr><th colspan=\"2\">H</th><th rowspan=\"2\">K</th></tr><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td><p>2</p><p>2b</p></td><td rowspan=\"2\"><ul><li>x</li></ul></td></tr><tr><td colspan=\"2\">3</td></tr></tbody><tfoot><tr><td>t</td><td>u</td><td>v</td></tr></tfoot></table>",
+      "saved": "<table><caption>Bảng <b>1</b></caption><thead><tr><th colspan=\"2\"><p>H</p></th><th rowspan=\"2\"><p>K</p></th></tr><tr><th><p>a</p></th><th><p>b</p></th></tr></thead><tbody><tr><td><p>1</p></td><td><p>2</p><p>2b</p></td><td rowspan=\"2\"><ul><li>x</li></ul></td></tr><tr><td colspan=\"2\"><p>3</p></td></tr></tbody><tfoot><tr><td><p>t</p></td><td><p>u</p></td><td><p>v</p></td></tr></tfoot></table>"
+    },
+    {
+      "name": "bảng thiếu ô",
+      "stored": "<table><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>",
+      "saved": "<table><tbody><tr><td><p>1</p></td><td><p>2</p></td></tr><tr><td><p>3</p></td></tr></tbody></table>"
+    },
+    {
+      "name": "bảng trong ô",
+      "stored": "<table><tbody><tr><td><table><tbody><tr><td>trong</td></tr></tbody></table></td></tr></tbody></table>",
+      "saved": "<table><tbody><tr><td><table><tbody><tr><td><p>trong</p></td></tr></tbody></table></td></tr></tbody></table>"
+    },
+    {
+      "name": "mã",
+      "stored": "<pre><code>if (a &lt; b) {\n  return  \"x\";\n}</code></pre><pre>không code<br>dòng 2</pre><p>gõ <code>npm  i</code> nhé</p>",
+      "saved": "<pre><code>if (a &lt; b) {\n  return  \"x\";\n}</code></pre><pre><code>không code\ndòng 2</code></pre><p>gõ <code>npm i</code> nhé</p>"
+    },
+    {
+      "name": "mã có đậm",
+      "stored": "<pre><code>a <b>đậm</b> c</code></pre>",
+      "saved": "<pre><code>a <strong>đậm</strong> c</code></pre>"
+    },
+    {
+      "name": "script dán làm ví dụ",
+      "stored": "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>",
+      "saved": "<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>"
+    },
+    {
+      "name": "ảnh",
+      "stored": "<p>trước <img data-asset-id=\"12\" alt=\"Sơ đồ\"> sau</p><img data-asset-id=\"13\" alt=\"\"><p><a href=\"https://a.vn\"><img data-asset-id=\"14\" alt=\"l\"></a></p>",
+      "saved": "<p>trước <img data-asset-id=\"12\" alt=\"Sơ đồ\"> sau</p><p><img data-asset-id=\"13\" alt=\"\"></p><p><a href=\"https://a.vn\"><img data-asset-id=\"14\" alt=\"l\"></a></p>"
+    },
+    {
+      "name": "liên kết",
+      "stored": "<p><a href=\"https://a.vn/?q=1&amp;b=2\">một <b>hai</b> ba</a> <a href=\"http://b.vn\">bốn</a></p>",
+      "saved": "<p><a href=\"https://a.vn/?q=1&amp;b=2\">một <strong>hai</strong> ba</a> <a href=\"http://b.vn\">bốn</a></p>"
+    },
+    {
+      "name": "trích dẫn",
+      "stored": "<blockquote>Trần</blockquote><blockquote><p>a</p><blockquote><p>b</p></blockquote></blockquote>",
+      "saved": "<blockquote><p>Trần</p></blockquote><blockquote><p>a</p><blockquote><p>b</p></blockquote></blockquote>"
+    },
+    {
+      "name": "khoảng trắng",
+      "stored": "<p>a&nbsp;&nbsp;b</p><p>  c   d </p><p><br></p><p><br></p><p>e</p>",
+      "saved": "<p>a&nbsp;&nbsp;b</p><p>c d</p><p><br></p><p><br></p><p>e</p>"
+    },
+    {
+      "name": "tiêu đề trong ô, danh sách trong trích dẫn",
+      "stored": "<table><tbody><tr><td><h3>T</h3>chữ</td></tr></tbody></table><blockquote><ul><li>x</li></ul></blockquote>",
+      "saved": "<table><tbody><tr><td><h3>T</h3><p>chữ</p></td></tr></tbody></table><blockquote><ul><li>x</li></ul></blockquote>"
+    },
+    {
+      "name": "ảnh trong li, liên kết trong li",
+      "stored": "<ol><li><img data-asset-id=\"5\" alt=\"x\"> chữ</li><li><a href=\"https://a.vn\">y</a></li></ol>",
+      "saved": "<ol><li><img data-asset-id=\"5\" alt=\"x\"> chữ</li><li><a href=\"https://a.vn\">y</a></li></ol>"
+    },
+    {
+      "name": "thẻ rỗng",
+      "stored": "<p></p><ul><li></li></ul><h2></h2><p>x</p>",
+      "saved": "<p><br></p><ul><li></li></ul><h2></h2><p>x</p>"
+    }
+  ],
+  "cleaned": [
+    {
+      "name": "script và style bị bỏ",
+      "source": "<p>a</p><script>alert(1)</script><style>p{color:red}</style><p>b</p>",
+      "result": "<p>a</p><p>b</p>"
+    },
+    {
+      "name": "thuộc tính và thẻ lạ bị bỏ, chữ ở lại",
+      "source": "<p style=\"color:red\" class=\"MsoNormal\" onclick=\"x()\"><span lang=\"VI\">Chữ <font color=\"red\">từ</font> Word</span></p>",
+      "result": "<p>Chữ từ Word</p>"
+    },
+    {
+      "name": "liên kết không phải http",
+      "source": "<p><a href=\"javascript:alert(1)\">một</a> <a href=\"/noi-bo\">hai</a> <a href=\"https://a.vn\" target=\"_blank\">ba</a></p>",
+      "result": "<p><a>một</a> <a>hai</a> <a href=\"https://a.vn\">ba</a></p>"
+    },
+    {
+      "name": "ảnh không phải học liệu",
+      "source": "<p>x<img src=\"https://a.vn/a.png\" onerror=\"alert(1)\"><img data-asset-id=\"0\" alt=\"\"><img data-asset-id=\"7\" alt=\"giữ\" src=\"x\"></p>",
+      "result": "<p>x<img data-asset-id=\"7\" alt=\"giữ\"></p>"
+    },
+    {
+      "name": "số ô gộp sai",
+      "source": "<table><tbody><tr><td colspan=\"0\">a</td><td rowspan=\"101\">b</td><td colspan=\"2\" width=\"40\">c</td></tr></tbody></table>",
+      "result": "<table><tbody><tr><td>a</td><td>b</td><td colspan=\"2\">c</td></tr></tbody></table>"
+    },
+    {
+      "name": "không có gì",
+      "source": "<p><br></p><ul><li></li></ul>",
+      "result": ""
+    }
+  ]
+}

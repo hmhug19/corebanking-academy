@@ -32,10 +32,10 @@ public enum AssistantResponseCode implements ApiResponseCode {
         "Bài học này chưa có nội dung để đối chiếu. Bạn thử lại sau nhé.", "Chưa có nội dung bài học"),
     ACTION_STALE("ASSISTANT-ACTION_STALE", "Dữ liệu đã thay đổi từ lúc trợ lý đề xuất. Vui lòng yêu cầu lại.",
         "Dữ liệu đã thay đổi"),
-    // The old "Tạo bằng AI" job start, replaced by "Soạn cùng trợ lý" (ADR 0002). The endpoint is gone, not refusing a
+    // The old "Tạo bằng AI" job start; a Trợ lý ngoài drafts courses now (ADR 0004). The endpoint is gone, not refusing a
     // business rule, so it answers HTTP 410 rather than 200 ERROR (spec decision; DEVELOPMENT_GUIDELINES 13.2 exception).
     COURSE_JOBS_RETIRED(HttpStatus.GONE, "ASSISTANT-COURSE_JOBS_RETIRED",
-        "Tạo khóa học bằng AI theo cách cũ đã ngừng. Hãy dùng Soạn cùng trợ lý.", "Tính năng đã thay đổi");
+        "Tạo khóa học bằng AI theo cách cũ đã ngừng. Hãy dùng Trợ lý ngoài.", "Tính năng đã thay đổi");
 
     private final HttpStatus httpStatus;
     private final String code;

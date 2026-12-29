@@ -103,6 +103,10 @@ public final class LearningViews {
         Instant updateTime) {
     }
 
+    /** Quyền của người đang soạn và tên danh mục của khóa. manages = false là người cùng soạn. */
+    public record CourseAuthoringView(boolean manages, String programName, String moduleName) {
+    }
+
     public record CourseRevisionView(
         Long id,
         Long courseId,
@@ -125,7 +129,20 @@ public final class LearningViews {
         Instant reviewConfirmedAt,
         Long rowVersion,
         Instant createTime,
-        Instant updateTime) {
+        Instant updateTime,
+        @Schema(description = "Họ tên người lưu hoặc xuất bản bản này lần cuối, vào lúc updateTime; chỉ người soạn "
+            + "nhận được", nullable = true)
+        String lastSavedBy,
+        @Schema(description = "Version của riêng cấu trúc; gửi lại làm expectedStructureVersion khi lưu cấu trúc")
+        long structureVersion) {
+
+        /** Static vì MapStruct coi method một tham số trả về cùng kiểu là setter của record. */
+        public static CourseRevisionView authored(CourseRevisionView v, String lastSavedBy) {
+            return new CourseRevisionView(v.id, v.courseId, v.revisionNo, v.state, v.basedOnRevisionId, v.programId,
+                v.moduleId, v.title, v.summary, v.level, v.defaultRequirement, v.coverAssetId, v.coverIcon,
+                v.coverColor, v.publishedAt, v.publishedBy, v.aiGenerated, v.reviewConfirmedBy, v.reviewConfirmedAt,
+                v.rowVersion, v.createTime, v.updateTime, lastSavedBy, v.structureVersion);
+        }
     }
 
     public record CourseObjectiveView(
@@ -164,7 +181,17 @@ public final class LearningViews {
         Long rowVersion,
         Instant createTime,
         Instant updateTime,
-        String aiState) {
+        String aiState,
+        @Schema(description = "Tên người sửa bài gần nhất (lúc sửa là updateTime); chỉ có ở cây khóa của người soạn. "
+            + "null với học viên và với bài vừa chép từ phiên bản trước, chưa ai sửa trong bản này.", nullable = true)
+        String lastEditedBy) {
+
+        /** Static vì MapStruct coi method một tham số trả về cùng kiểu là setter của record. */
+        public static CourseLessonView authored(CourseLessonView v, String lastEditedBy) {
+            return new CourseLessonView(v.id, v.chapterId, v.title, v.lessonType, v.estimatedDurationSeconds,
+                v.isRequired, v.sortNo, v.sourceLessonId, v.quizId, v.scormPackageId, v.scormCompletionRule,
+                v.rowVersion, v.createTime, v.updateTime, v.aiState, lastEditedBy);
+        }
     }
 
     public record LessonBlockView(

@@ -60,7 +60,7 @@ public class QuizService {
 
     public PageResponse<AssessmentViews.QuizSummary> search(Long courseId, String q, String status, String quizType,
                                                             int page, int size, String sort) {
-        learning.requireManagedCourse(courseId);
+        learning.requireWritableCourse(courseId);
         if (status != null && !Set.of(QuizStatus.DRAFT, QuizStatus.PUBLISHED, QuizStatus.CLOSED).contains(status)) {
             throw BusinessException.validation("status", "INVALID_VALUE", "Giá trị không hợp lệ.");
         }
@@ -73,7 +73,7 @@ public class QuizService {
 
     public AssessmentViews.QuizDetail get(Long id) {
         Quiz quiz = requireQuiz(id);
-        learning.requireManagedCourse(quiz.getCourseId());
+        learning.requireWritableCourse(quiz.getCourseId());
         return detail(quiz);
     }
 
@@ -83,7 +83,11 @@ public class QuizService {
         if (request.courseId() == null) {
             throw BusinessException.validation("courseId", "REQUIRED", "Thông tin này là bắt buộc.");
         }
-        ManagedCourse course = learning.requireManagedCourse(request.courseId());
+        return create(learning.requireManagedCourse(request.courseId()), request);
+    }
+
+    /** Bên gọi đã kiểm quyền trên khóa. */
+    AssessmentViews.QuizDetail create(ManagedCourse course, AssessmentRequests.QuizRequest request) {
         String actor = learning.actor().person().id();
         lock.acquire();
 
@@ -106,9 +110,14 @@ public class QuizService {
      */
     @Transactional
     public AssessmentViews.QuizDetail update(Long id, Long expectedVersion, AssessmentRequests.QuizRequest request) {
+        return update(learning.requireManagedCourse(requireQuiz(id).getCourseId()), id, expectedVersion, request);
+    }
+
+    /** Bên gọi đã kiểm quyền trên khóa. */
+    AssessmentViews.QuizDetail update(ManagedCourse course, Long id, Long expectedVersion,
+                                      AssessmentRequests.QuizRequest request) {
         lock.acquire();
-        Quiz quiz = requireQuiz(id);
-        ManagedCourse course = learning.requireManagedCourse(quiz.getCourseId());
+        Quiz quiz = requireQuiz(course, id);
         String actor = learning.actor().person().id();
 
         requireVersion(quiz, expectedVersion);
@@ -135,9 +144,15 @@ public class QuizService {
     @Transactional
     public AssessmentViews.QuizDetail replacePool(Long id, Long expectedVersion,
                                                   AssessmentRequests.PoolRequest request) {
+        return replacePool(learning.requireManagedCourse(requireQuiz(id).getCourseId()), id, expectedVersion,
+            request);
+    }
+
+    /** Bên gọi đã kiểm quyền trên khóa. */
+    AssessmentViews.QuizDetail replacePool(ManagedCourse course, Long id, Long expectedVersion,
+                                           AssessmentRequests.PoolRequest request) {
         lock.acquire();
-        Quiz quiz = requireQuiz(id);
-        ManagedCourse course = learning.requireManagedCourse(quiz.getCourseId());
+        Quiz quiz = requireQuiz(course, id);
         String actor = learning.actor().person().id();
 
         requireVersion(quiz, expectedVersion);
@@ -324,6 +339,14 @@ public class QuizService {
         Quiz quiz = repository.require(Quiz.class, id);
         if (Boolean.TRUE.equals(quiz.getDeleted())) {
             throw new BusinessException(AssessmentResponseCode.NOT_FOUND);
+        }
+        return quiz;
+    }
+
+    private Quiz requireQuiz(ManagedCourse course, Long id) {
+        Quiz quiz = requireQuiz(id);
+        if (!course.id().equals(quiz.getCourseId())) {
+            throw new BusinessException(AssessmentResponseCode.INVALID_REFERENCE);
         }
         return quiz;
     }

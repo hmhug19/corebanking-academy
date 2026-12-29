@@ -28,7 +28,7 @@ import vn.com.coreacademy.knowledge.chunking.TokenEstimator;
 
 /**
  * Reads a course source document and summarises it section by section, and asks the model for one structured answer:
- * the parts every course generation flow shares (the old job and Soạn cùng trợ lý). The source text is data inside the
+ * the parts the steps of a course generation job share. The source text is data inside the
  * message, never instructions, and nothing of it is logged.
  */
 @Component
@@ -39,8 +39,6 @@ public class SourceSummariser {
     public static final int ATTEMPTS = 3;
     public static final String UNREADABLE = "Không đọc được tài liệu nguồn. Hãy thử tệp khác.";
     public static final String EMPTY = "Tài liệu nguồn không có nội dung để tạo khóa học.";
-    public static final String TOO_THIN =
-        "Tài liệu quá ngắn để soạn một khóa học. Hãy gửi tài liệu có nhiều nội dung hơn.";
     /** Tokens kept free in a call for the step's own wording and the retry note. */
     private static final int CALL_MARGIN = 300;
     /** The outline call's own wording: the course data and the instructions around the summaries. */
@@ -60,11 +58,10 @@ public class SourceSummariser {
 
     /**
      * Summarises the document's text. A document still being read throws {@link StepNotReadyException}; one that could
-     * not be read, has no text, or has fewer than {@code minChars} characters of text throws a
-     * {@link GenerationException} whose message the author can read. {@code progress} hears (groups done, groups) after
-     * every group but the last.
+     * not be read or has no text throws a {@link GenerationException} whose message the author can read.
+     * {@code progress} hears (groups done, groups) after every group but the last.
      */
-    public Summary summarise(long documentId, int minChars, BiConsumer<Integer, Integer> progress) {
+    public Summary summarise(long documentId, BiConsumer<Integer, Integer> progress) {
         var status = sources.status(documentId).orElseThrow(() -> new GenerationException("Tài liệu nguồn đã bị xóa."));
         switch (status.status()) {
             case "queued", "processing" -> throw new StepNotReadyException("Source is still being read");
@@ -72,11 +69,8 @@ public class SourceSummariser {
             default -> { }
         }
         List<Piece> pieces = sources.pieces(documentId);
-        if (pieces.isEmpty()) {
+        if (pieces.stream().allMatch(piece -> piece.content().isBlank())) {
             throw new GenerationException(EMPTY);
-        }
-        if (pieces.stream().mapToInt(piece -> piece.content().strip().length()).sum() < minChars) {
-            throw new GenerationException(TOO_THIN);
         }
 
         ArrayNode sections = json.createArrayNode();

@@ -30,6 +30,7 @@ public class LearningAiDraftService {
     private final LearningRepository repository;
     private final LearningWriteLock writeLock;
     private final LearningContentService content;
+    private final LearningDraftTree tree;
 
     /**
      * Replaces the tree of the draft with the outline: chapters and lessons without content, all {@code pending}. The
@@ -106,7 +107,7 @@ public class LearningAiDraftService {
             .forEach(repository::remove);
         repository.flush();
         for (int i = 0; i < blocks.size(); i++) {
-            content.writeBlock(target.getId(), blocks.get(i), i, owner);
+            tree.addBlock(target.getId(), blocks.get(i), i, owner);
         }
         target.setAiState(LearningAiOwnership.WRITTEN);
         repository.save(target, owner);

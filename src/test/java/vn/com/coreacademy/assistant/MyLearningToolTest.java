@@ -37,7 +37,7 @@ class MyLearningToolTest {
                                    boolean overdue) {
         return new CourseCard(id, id, "C" + id, title, null, null, null, null, null, null, 0, null, 0, id, status,
             BigDecimal.valueOf(progress), dueAt, dueAt != null, overdue, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, false, null, null);
+            null, null, null, null, null, null, null, null, null, null, false, null, null, false);
     }
 
     private String run(String filter) {

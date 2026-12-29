@@ -616,6 +616,9 @@ public final class LearningCodes {
         public static final String ASSIGNMENT_RESCHEDULED = "LEARNING_ASSIGNMENT_RESCHEDULED";
         public static final String ASSIGNMENT_REVOKED = "LEARNING_ASSIGNMENT_REVOKED";
         public static final String ASSIGNMENT_WITHDRAWN = "LEARNING_ASSIGNMENT_WITHDRAWN";
+        public static final String COLLABORATOR_INVITED = "LEARNING_COLLABORATOR_INVITED";
+        public static final String COLLABORATOR_LEFT = "LEARNING_COLLABORATOR_LEFT";
+        public static final String COLLABORATOR_REMOVED = "LEARNING_COLLABORATOR_REMOVED";
         public static final String COURSE_ASSIGNED = "LEARNING_COURSE_ASSIGNED";
         public static final String COURSE_COMPLETED = "LEARNING_COURSE_COMPLETED";
         public static final String COURSE_COPIED = "LEARNING_COURSE_COPIED";

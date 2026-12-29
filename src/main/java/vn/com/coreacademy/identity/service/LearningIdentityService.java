@@ -2,6 +2,7 @@ package vn.com.coreacademy.identity.service;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -14,7 +15,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.common.exception.ResponseCode;
+import vn.com.coreacademy.common.persistence.NativeSearchQuery;
 import vn.com.coreacademy.identity.dto.RoleGrant;
+import vn.com.coreacademy.identity.entity.UserAccount;
 import vn.com.coreacademy.identity.enums.UserStatus;
 import vn.com.coreacademy.identity.repository.RevokedSessionRepository;
 import vn.com.coreacademy.identity.repository.UserRepository;
@@ -85,6 +88,41 @@ public class LearningIdentityService {
             throw new BusinessException(ResponseCode.UNAUTHORIZED);
         }
         policy.requirePasswordChanged(user);
+    }
+
+    /** Hồ sơ theo lô, ở mọi trạng thái; mã không tồn tại bị bỏ qua. */
+    public Map<String, Person> people(Collection<String> ids) {
+        return users.findAllById(ids).stream().collect(Collectors.toMap(UserAccount::getId,
+            user -> new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId())));
+    }
+
+    /** Những người trong số này đang là người soạn của đơn vị. */
+    public Set<String> activeAuthors(Long orgId, Collection<String> ids) {
+        return ids.isEmpty() ? Set.of() : Set.copyOf(users.findAuthorIds(ids, orgId, managingOrgs(orgId)));
+    }
+
+    /** userId null là tìm mọi người; excluded là những người đã được mời. */
+    public record AuthorSearch(Long orgId, Long ownerTeamId, String ownerId, String q, String userId,
+                               Collection<String> excluded) {
+    }
+
+    public record Author(String id, String fullName, String teamName) {
+    }
+
+    /** Người có thể mời cùng soạn một khóa, xếp theo tên; không trả thông tin nào khác của tài khoản. */
+    public List<Author> authors(AuthorSearch search, int limit) {
+        String term = NativeSearchQuery.containsPattern(search.q());
+        return users.findInvitableAuthors(search.orgId(), search.ownerTeamId() == null ? -1L : search.ownerTeamId(),
+            search.ownerId(), managingOrgs(search.orgId()),
+            search.excluded().isEmpty() ? Set.of("") : search.excluded(),
+            search.userId() == null ? "" : search.userId(), term == null ? "" : term, PageRequest.of(0, limit)).stream()
+            .map(row -> new Author(row.getId(), row.getFullName(), row.getTeamName())).toList();
+    }
+
+    private Set<Long> managingOrgs(Long orgId) {
+        Set<Long> orgs = new HashSet<>(activeAncestorIds(orgId));
+        orgs.add(orgId);
+        return orgs;
     }
 
     /** Tên hiển thị theo lô cho một trang kết quả; mã không tồn tại bị bỏ qua. */

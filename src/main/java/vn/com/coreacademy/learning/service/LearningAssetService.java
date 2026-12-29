@@ -116,21 +116,19 @@ public class LearningAssetService {
                 && (assetId.equals(repository.require(LessonBlock.class, blockId).getMediaAssetId())
                     || repository.assetUses(assetId).stream().anyMatch(use -> use.getBlockId().equals(blockId)));
         } else {
-            // Giảng viên chỉ tải khi có quyền sửa một khóa thực sự đang dùng file, hoặc chính người upload.
+            // Giảng viên chỉ tải khi có quyền viết một khóa thực sự đang dùng file, hoặc chính người upload.
             if (asset.getUploadedBy().equals(actor.person().id())) {
                 allowed = access.canManage(actor, asset.getOwnerOrgId(), actor.person().teamId(), actor.person().id());
             }
             for (var use : repository.assetUses(assetId)) {
                 CourseRevision revision = revisionOf(use.getBlockId());
                 Course course = repository.require(Course.class, revision.getCourseId());
-                allowed |= access.canManage(actor, course.getOwnerOrgId(), course.getOwnerTeamId(),
-                    course.getOwnerUserId());
+                allowed |= access.canWrite(actor, course);
             }
             boolean learner = access.isLearner(actor);
             for (var revision : repository.assetCovers(assetId)) {
                 Course course = repository.require(Course.class, revision.getCourseId());
-                allowed |= access.canManage(actor, course.getOwnerOrgId(), course.getOwnerTeamId(),
-                    course.getOwnerUserId());
+                allowed |= access.canWrite(actor, course);
                 // Ảnh bìa là một phần của thẻ khóa: học viên thấy revision này trong danh mục thì được xem.
                 allowed = allowed || learner && search.seesRevision(actor, course.getId(), revision.getId());
             }

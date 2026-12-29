@@ -1,6 +1,7 @@
 package vn.com.coreacademy.community.service;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -98,9 +99,12 @@ public class CommunityLearningService implements LearningResourceExtension {
     @Transactional
     public void cloneResources(Long sourceRevisionId, Long targetRevisionId, Map<Long, Long> lessonIds) {
         var actor = policy.actor();
-        var target = courses.editable(targetRevisionId);
+        var target = courses.writable(targetRevisionId);
         for (var source : learning.links(sourceRevisionId)) {
-            publishable(source.getContentRevisionId(), target.ownerOrgId(), actor);
+            // Người cùng soạn mở bản nháp mới chỉ giữ nguyên liên kết đã có; người xuất bản khóa vẫn bị kiểm tra đủ.
+            if (target.canManage()) {
+                publishable(source.getContentRevisionId(), target.ownerOrgId(), actor);
+            }
             if (source.getLessonId() != null && !lessonIds.containsKey(source.getLessonId())) {
                 throw new BusinessException(CommunityResponseCode.INVALID_REFERENCE);
             }
@@ -112,6 +116,14 @@ public class CommunityLearningService implements LearningResourceExtension {
             link.setStatus("active");
             repository.save(link, actor.person().id());
         }
+    }
+
+    @Override
+    @Transactional
+    public void removeLessonResources(Long revisionId, Collection<Long> lessonIds) {
+        learning.links(revisionId).stream()
+            .filter(link -> link.getLessonId() != null && lessonIds.contains(link.getLessonId()))
+            .forEach(repository::remove);
     }
 
     private void publishable(Long revisionId, Long orgId, Actor actor) {

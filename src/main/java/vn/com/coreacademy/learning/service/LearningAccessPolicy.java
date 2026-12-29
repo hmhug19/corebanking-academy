@@ -150,6 +150,33 @@ public class LearningAccessPolicy {
         }
     }
 
+    /**
+     * Được viết bản nháp: người quản lý khóa, hoặc người cùng soạn còn là người soạn đang hoạt động của chính đơn vị sở
+     * hữu khóa. Đây là quyền riêng, hẹp hơn; không dùng thay {@link #requireManage} ở bất cứ chỗ nào chạm tới xuất
+     * bản, giao học, chia sẻ hay kết quả của học viên.
+     */
+    public boolean canWrite(Actor actor, Course course) {
+        return canManage(actor, course) || mayCoauthor(actor, course.getOwnerOrgId())
+            && repository.collaborator(course.getId(), actor.person().id()).isPresent();
+    }
+
+    public void requireWrite(Actor actor, Course course) {
+        identity.activeOrg(course.getOwnerOrgId());
+        if (!canWrite(actor, course)) {
+            throw new AccessDeniedException("Course writing denied");
+        }
+    }
+
+    /** Lời mời chỉ có tác dụng với người đang soạn được khóa của mình hoặc nhóm mình trong đơn vị này. */
+    public boolean mayCoauthor(Actor actor, Long orgId) {
+        var person = actor.person();
+        return Objects.equals(person.orgId(), orgId) && canManage(actor, orgId, person.teamId(), person.id());
+    }
+
+    public boolean canManage(Actor actor, Course course) {
+        return canManage(actor, course.getOwnerOrgId(), course.getOwnerTeamId(), course.getOwnerUserId());
+    }
+
     /** OWN chỉ quản lý khóa do mình tạo, không được dùng OWN để giao cho mọi học viên cùng đơn vị. */
     public void requireRecipientScope(Actor actor, LearningIdentityService.Person person) {
         requireManage(actor, person.orgId(), person.teamId(), null);

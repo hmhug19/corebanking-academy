@@ -27,7 +27,7 @@ class SkillSelectorTest {
     private final OllamaClient ollama = mock(OllamaClient.class);
     private final SkillSelector selector = new SkillSelector(ollama, new SkillCatalog(), AssistantModels.defaults());
     private final AgentContext inLesson = new AgentContext("000004", null, null,
-        new LessonFocus(26, 3, 88, "Tín dụng", "Chương 1", "Bài 1"), null);
+        new LessonFocus(26, 3, 88, "Tín dụng", "Chương 1", "Bài 1"));
 
     @Test
     void aQuestionAskedFromALessonGoesToTheLessonSkillWithoutAClassifierCall() {

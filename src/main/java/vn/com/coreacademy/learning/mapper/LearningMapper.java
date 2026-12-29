@@ -43,12 +43,14 @@ public interface LearningMapper {
 
     LearningViews.CourseView view(Course value);
 
+    @Mapping(target = "lastSavedBy", ignore = true)
     LearningViews.CourseRevisionView view(CourseRevision value);
 
     LearningViews.CourseObjectiveView view(CourseObjective value);
 
     LearningViews.CourseChapterView view(CourseChapter value);
 
+    @Mapping(target = "lastEditedBy", ignore = true)
     LearningViews.CourseLessonView view(CourseLesson value);
 
     @Mapping(target = "videoChapters", expression = "java(LessonBlockJson.chapters(value.getVideoChapters()))")

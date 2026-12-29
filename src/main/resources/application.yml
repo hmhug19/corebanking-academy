@@ -170,9 +170,6 @@ app:
       poll-interval: ${ASSISTANT_GENERATION_POLL:3s}
       source-retention: ${ASSISTANT_GENERATION_SOURCE_RETENTION:30d}
       model-call-timeout: ${ASSISTANT_GENERATION_CALL_TIMEOUT:90s}
-      # Chat attachments for Soạn cùng trợ lý: uploads per user in 24 hours, and how long one no session uses is kept.
-      source-uploads-per-day: ${ASSISTANT_GENERATION_SOURCE_UPLOADS_PER_DAY:10}
-      unused-source-ttl: ${ASSISTANT_GENERATION_UNUSED_SOURCE_TTL:24h}
     # Trợ lý ngoài (ADR 0004): an outside assistant drafts courses through /api/v1/mcp with a Kết nối trợ lý ngoài.
     # On by default (the production compose file on the server does not pass the variable); set it to false to
     # turn the feature off, and the endpoints then answer 404.
@@ -195,6 +192,13 @@ app:
     media-ice-urls: ${CHAT_ROOM_ICE_URLS:stun:stun.l.google.com:19302}
     media-turn-username: ${CHAT_ROOM_TURN_USERNAME:}
     media-turn-credential: ${CHAT_ROOM_TURN_CREDENTIAL:}
+  # Đồng biên soạn: kênh trực tiếp của trình soạn khóa học.
+  coauthoring:
+    ticket-ttl: ${COAUTHORING_TICKET_TTL:20s}
+    check-interval: ${COAUTHORING_CHECK_INTERVAL:15s}
+    silence-timeout: ${COAUTHORING_SILENCE_TIMEOUT:40s}
+    mark-ttl: ${COAUTHORING_MARK_TTL:3m}
+    live-text: ${COAUTHORING_LIVE_TEXT:false}
   cors:
     origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
   scorm:

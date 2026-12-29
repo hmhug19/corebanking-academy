@@ -84,7 +84,7 @@ public class ExternalAssistantTools {
     }
 
     public CallToolResult get(Map<String, Object> arguments) {
-        return run(GET_SESSION, arguments, () -> session(sessions.getExternal(sessionId(arguments))));
+        return run(GET_SESSION, arguments, () -> session(sessions.get(sessionId(arguments))));
     }
 
     public CallToolResult propose(Map<String, Object> arguments) {

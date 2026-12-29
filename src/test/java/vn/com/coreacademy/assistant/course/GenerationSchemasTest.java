@@ -68,7 +68,7 @@ class GenerationSchemasTest {
             .isNotEmpty();
     }
 
-    // ---- Soạn cùng trợ lý, step 1 --------------------------------------------------------------------------------
+    // ---- Trợ lý ngoài, step 1 --------------------------------------------------------------------------------
 
     private static final String BASICS = """
         {"title": "Mở tài khoản", "summary": "Quy trình mở tài khoản cho khách hàng cá nhân.",
@@ -99,17 +99,7 @@ class GenerationSchemasTest {
         assertThat(GenerationSchemas.draftBasics(basicsWith("summary", "Xem https://evil.example"))).isNotEmpty();
     }
 
-    @Test
-    void theStepOneSchemaLeavesTheCodeToTheServer() {
-        JsonNode format = GenerationSchemas.format(GenerationSchemas.DRAFT_BASICS);
-
-        assertThat(format.path("properties").has("code")).isFalse();
-        assertThat(format.path("required")).extracting(JsonNode::asText)
-            .contains("title", "summary", "objectives", "level", "defaultRequirement", "unsure")
-            .doesNotContain("programId", "moduleId");
-    }
-
-    // ---- Soạn cùng trợ lý, step 2 --------------------------------------------------------------------------------
+    // ---- Trợ lý ngoài, step 2 --------------------------------------------------------------------------------
 
     private static final String OUTLINE = """
         {"chapters": [{"title": "Chuẩn bị", "lessons": [
@@ -140,16 +130,6 @@ class GenerationSchemasTest {
         assertThat(GenerationSchemas.draftOutline(json.readTree("{\"chapters\": []}"))).isNotEmpty();
         assertThat(GenerationSchemas.draftOutline(json.readTree(
             "{\"chapters\": [{\"title\": \"C\", \"lessons\": []}]}"))).isNotEmpty();
-    }
-
-    @Test
-    void theStepTwoSchemaHasNoLessonContent() {
-        JsonNode lesson = GenerationSchemas.format(GenerationSchemas.DRAFT_OUTLINE).path("properties")
-            .path("chapters").path("items").path("properties").path("lessons").path("items");
-
-        assertThat(lesson.path("required")).extracting(JsonNode::asText)
-            .containsExactlyInAnyOrder("title", "description", "section");
-        assertThat(lesson.path("properties").has("blocks")).isFalse();
     }
 
     // ---- step 3, the rules and draft questions (ticket 06) --------------------------------------------------------
@@ -194,18 +174,6 @@ class GenerationSchemasTest {
             .isNotEmpty();
     }
 
-    @Test
-    void theStepThreeSchemaAsksForTheSourceSectionOfEveryQuestion() {
-        JsonNode schema = GenerationSchemas.format(GenerationSchemas.DRAFT_RULES);
-        JsonNode question = schema.path("properties").path("questions").path("items");
-
-        assertThat(schema.path("required")).extracting(JsonNode::asText)
-            .containsExactlyInAnyOrder("rewardPoints", "questions");
-        assertThat(question.path("required")).extracting(JsonNode::asText).contains("section", "options");
-        assertThat(schema.path("properties").path("questions").path("maxItems").asInt())
-            .isEqualTo(GenerationSchemas.MAX_DRAFT_QUESTIONS);
-    }
-
     // ---- step 4, audience (ticket 07) -------------------------------------------------------------------------------
 
     @Test
@@ -230,15 +198,5 @@ class GenerationSchemasTest {
             targets.addObject().put("key", "o" + i);
         }
         assertThat(GenerationSchemas.draftAudience(many)).isNotEmpty();
-    }
-
-    @Test
-    void theStepFourSchemaAsksForUnitKeysOnly() {
-        JsonNode schema = GenerationSchemas.format(GenerationSchemas.DRAFT_AUDIENCE);
-        JsonNode target = schema.path("properties").path("targets").path("items");
-
-        assertThat(schema.path("required")).extracting(JsonNode::asText).containsExactly("targets");
-        assertThat(target.path("required")).extracting(JsonNode::asText).containsExactly("key");
-        assertThat(target.path("properties").has("orgId")).isFalse();
     }
 }

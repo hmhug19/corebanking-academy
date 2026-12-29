@@ -58,6 +58,9 @@ Postman collection tự giữ nhiều ID/version từ response; vẫn cần nh�
 | 10 | POST `/api/v1/courses` | Tạo khóa học và bản nháp đầu tiên |
 | 11 | GET `/api/v1/courses/{courseId}` | Xem cây nội dung để biên soạn |
 | 12 | PUT `/api/v1/courses/{courseId}/revisions/{revisionId}` | Lưu toàn bộ nội dung bản nháp |
+| 12a | PUT `/api/v1/courses/{courseId}/revisions/{revisionId}/lessons/{lessonId}` | Lưu một bài học |
+| 12b | PUT `/api/v1/courses/{courseId}/revisions/{revisionId}/structure` | Lưu thông tin khóa, chương và thứ tự bài |
+| 12c | PUT `/api/v1/courses/{courseId}/revisions/{revisionId}/exam` | Lưu bài kiểm tra của một bài hoặc bài thi cuối khóa |
 | 13 | POST `/api/v1/courses/{courseId}/revisions/{revisionId}/publish` | Xuất bản khóa học |
 | 14 | POST `/api/v1/courses/{courseId}/draft` | Mở bản nháp để chỉnh sửa |
 | 15 | POST `/api/v1/courses/{courseId}/copy` | Sao chép thành khóa mới |
@@ -316,7 +319,7 @@ curl --silent --show-error --request GET "${BASE_URL}/api/v1/courses/${COURSE_ID
 
 ## 12. Lưu toàn bộ nội dung bản nháp
 
-PUT thay toàn bộ cây nháp và cấp lại ID chương/bài/khối; thứ tự theo mảng. Gửi expectedVersion mới nhất.
+PUT gửi cả cây nháp; thứ tự theo mảng. Chương/bài/khối gửi kèm chapterId/lessonId/blockId thì giữ ID, không kèm là dòng mới, không gửi lại là xóa. Gửi expectedVersion mới nhất.
 
 ```bash
 curl --silent --show-error --request PUT "${BASE_URL}/api/v1/courses/${COURSE_ID}/revisions/${REVISION_ID}" \
@@ -389,10 +392,58 @@ JSON
 ```
 
 Bài kiểm tra cuối khóa: thêm `"finalQuizId": QUIZ_ID` vào thân PUT (hoặc `draft` của POST `/courses`). `QUIZ_ID` là đề
-`FINAL_EXAM` của đúng khóa (đề nháp được lưu, nhưng xuất bản đòi đề `PUBLISHED`, nếu không trả
-`LEARNING-FINAL_EXAM_UNPUBLISHED`). Bỏ trường hoặc gửi `null` là xóa bài thi cuối khóa; đề sai loại/khóa trả
+`FINAL_EXAM` của đúng khóa; đề nháp được xuất bản cùng khóa, không xuất bản được thì trả
+`LEARNING-FINAL_EXAM_UNPUBLISHED`. Bỏ trường hoặc gửi `null` là xóa bài thi cuối khóa; đề sai loại/khóa trả
 `LEARNING-QUIZ_INVALID` (lỗi trường `finalQuizId`). Response có `finalQuizId`. Học viên trên revision đó chỉ hoàn thành khóa
 khi đã làm xong bài bắt buộc và đạt đề (POST `/api/v1/me/quizzes/{quizId}/attempts` rồi `.../quiz-attempts/{id}/submit`).
+
+## 12a. Lưu một bài học
+
+`LESSON_VERSION` là `lesson.rowVersion` vừa đọc.
+
+```bash
+curl --silent --show-error --request PUT \
+  "${BASE_URL}/api/v1/courses/${COURSE_ID}/revisions/${REVISION_ID}/lessons/${LESSON_ID}" \
+  --header "Authorization: Bearer ${INSTRUCTOR_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --data-binary @- <<JSON
+{
+  "expectedVersion": ${LESSON_VERSION},
+  "lesson": {
+    "title": "Bài 1: Khái niệm",
+    "lessonType": "content",
+    "estimatedDurationSeconds": 300,
+    "isRequired": true,
+    "blocks": []
+  }
+}
+JSON
+```
+
+## 12b. Lưu cấu trúc
+
+`STRUCTURE_VERSION` là `revision.structureVersion` vừa đọc.
+
+```bash
+curl --silent --show-error --request PUT \
+  "${BASE_URL}/api/v1/courses/${COURSE_ID}/revisions/${REVISION_ID}/structure" \
+  --header "Authorization: Bearer ${INSTRUCTOR_TOKEN}" \
+  --header "Content-Type: application/json" \
+  --data-binary @- <<JSON
+{
+  "expectedStructureVersion": ${STRUCTURE_VERSION},
+  "programId": ${PROGRAM_ID},
+  "title": "Tổng quan Core Banking",
+  "defaultRequirement": "optional",
+  "objectives": [],
+  "chapters": [
+    { "chapterId": ${CHAPTER_ID}, "title": "Chương 1", "lessons": [{ "lessonId": ${LESSON_ID} }] }
+  ],
+  "deletedLessons": [],
+  "rewardPoints": 0
+}
+JSON
+```
 
 ## 13. Xuất bản khóa học
 

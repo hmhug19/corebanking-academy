@@ -305,17 +305,17 @@ class CourseFinalExamIT extends AssessmentIntegrationTest {
     }
 
     @Test
-    void publishIsRefusedWhileTheFinalExamIsADraftAndAcceptedOnceItIsPublished() {
+    void aDraftFinalExamIsPublishedTogetherWithTheCourse() {
         Course course = fixtures.course();
         long quizId = quiz(course, "FINAL_EXAM", false);
         JsonNode saved = save(newDraft(course), course, quizId);
 
-        api.error(INSTRUCTOR, publishRequest(saved, course), "LEARNING-FINAL_EXAM_UNPUBLISHED");
-        publishQuiz(quizId);
         JsonNode published = publish(saved, course);
 
         assertThat(published.path("revision").path("state").asText()).isEqualTo("published");
         assertThat(published.path("finalQuizId").asLong()).isEqualTo(quizId);
+        assertThat(jdbc.queryForObject("SELECT status FROM learning_hub.quizzes WHERE quiz_id = ?", String.class,
+            quizId)).isEqualTo("PUBLISHED");
     }
 
     @Test

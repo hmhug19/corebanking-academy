@@ -117,8 +117,9 @@ public class CourseRepositoryCustomImpl implements CourseRepositoryCustom {
         sql.bind("codeRecipientActive", RecipientStatus.ACTIVE);
         sql.bind("codeCompleted", ProgressStatus.COMPLETED);
 
+        String manages = "true";
         if (SearchMode.MANAGE.equals(filter.mode())) {
-            applyManagementScope(sql, filter);
+            manages = applyManagementScope(sql, filter);
         } else {
             applyLearnerVisibility(sql, filter);
             if (SearchMode.MINE.equals(filter.mode())) {
@@ -224,8 +225,8 @@ public class CourseRepositoryCustomImpl implements CourseRepositoryCustom {
                         else :codeOnTimeActive end,
                    resume.media_asset_id, resume.last_pdf_page, resume.last_video_position_seconds,
                    f.field_id, f.name, p.name, m.name, c.course_id in (:failedIds), cast(null as numeric),
-                   r.cover_asset_id
-            """, CourseCard.class, ordered, Map.of("id", "c.course_id", "title", "r.title",
+                   r.cover_asset_id, not (%s)
+            """.formatted(manages), CourseCard.class, ordered, Map.of("id", "c.course_id", "title", "r.title",
                 "completionPriority", "case when e.status = :codeCompleted then 1 else 0 end",
                 "updateTime", "r.update_time", "dueAt", "obligations.due_at", "progressPercent", "e.progress_percent",
                 "startedAt", "e.started_at", "lastAccessAt", "e.last_access_at",
@@ -325,17 +326,25 @@ public class CourseRepositoryCustomImpl implements CourseRepositoryCustom {
         bind.accept("mode", filter.mode());
     }
 
-    private void applyManagementScope(NativeSearchQuery sql, CourseSearch filter) {
+    /** Lọc khóa được quản lý hoặc được mời cùng soạn; trả điều kiện "quản lý" để đánh dấu khóa chỉ được mời. */
+    private String applyManagementScope(NativeSearchQuery sql, CourseSearch filter) {
         if (filter.scope().global()) {
-            return;
+            return "true";
         }
-        sql.and("""
-            c.owner_org_id in (:visibleOrgs) or c.owner_team_id in (:visibleTeams)
-            or (:own and c.owner_user_id = :actor and c.owner_org_id = :ownOrg)
+        String manages = """
+            coalesce(c.owner_org_id in (:visibleOrgs) or c.owner_team_id in (:visibleTeams)
+                or (:own and c.owner_user_id = :actor and c.owner_org_id = :ownOrg), false)
+            """;
+        sql.and(manages + """
+            or (:coauthor and c.owner_org_id = :ownOrg and exists (
+                select 1 from learning_hub.course_collaborators w
+                where w.course_id = c.course_id and w.user_id = :actor))
             """);
+        sql.bind("coauthor", filter.coauthor());
         sql.bind("visibleOrgs", filter.scope().orgIds().isEmpty() ? List.of(-1L) : filter.scope().orgIds());
         sql.bind("visibleTeams", filter.scope().teamIds().isEmpty() ? List.of(-1L) : filter.scope().teamIds());
         sql.bind("own", filter.scope().own());
         sql.bind("ownOrg", filter.actorOrgId() == null ? -1L : filter.actorOrgId());
+        return manages;
     }
 }

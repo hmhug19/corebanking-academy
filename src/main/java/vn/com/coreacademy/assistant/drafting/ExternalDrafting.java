@@ -19,15 +19,15 @@ import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository.Candidate;
 import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository.Choice;
 import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository.DraftingStepRow;
 import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository.SessionRow;
-import vn.com.coreacademy.assistant.drafting.DraftingStepProposer.Proposal;
 import vn.com.coreacademy.assistant.drafting.DraftingViews.SessionView;
+import vn.com.coreacademy.assistant.drafting.ExternalProposals.Proposal;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
 import vn.com.coreacademy.learning.service.LearningAccessPolicy;
 
 /**
  * What a Trợ lý ngoài does in its own drafting sessions besides what the web page does: read the lists a step's
- * proposal picks ids from (the same lists the in-house assistant is given), propose the waiting step, and read back what
- * the author confirmed. Ids and names only; nothing stored in courses, lessons or documents.
+ * proposal picks ids from, propose the waiting step, and read back what the author confirmed. Ids and names only;
+ * nothing stored in courses, lessons or documents.
  */
 @Component
 @RequiredArgsConstructor
@@ -74,13 +74,13 @@ public class ExternalDrafting {
     public ReferenceData referenceData() {
         Actor actor = access.actor();
         long ownerOrgId = sessions.externalOwnerOrg(actor);
-        int limit = CourseDraftingProposer.CANDIDATES;
+        int limit = ExternalProposals.CANDIDATES;
 
         return new ReferenceData(categories(drafting.programmes(ownerOrgId, limit)),
             categories(drafting.modules(ownerOrgId, limit)),
             drafting.competencies(limit).stream().map(ExternalDrafting::competency).toList(),
             targets.assignable(actor.person().id(), ownerOrgId, limit).stream()
-                .map(target -> new AudienceOption(CourseDraftingProposer.targetKey(target), target.targetType(),
+                .map(target -> new AudienceOption(ExternalProposals.targetKey(target), target.targetType(),
                     target.name(), target.withDescendants()))
                 .toList(),
             GenerationSchemas.LEVELS, GenerationSchemas.REQUIREMENTS);
@@ -88,15 +88,14 @@ public class ExternalDrafting {
 
     /**
      * {@code propose_step}: the waiting current step of one of the caller's Trợ lý ngoài sessions holds
-     * {@code proposal}, checked with the step's generation schema and the same id lists as the in-house assistant's
-     * answer, and turned into the proposal the page shows the same way. Unlike the in-house answer, an id outside the
-     * lists is refused by name rather than dropped, so the Trợ lý ngoài can pick again. Lesson content is never part
-     * of it: the outline's schema has no field for it.
+     * {@code proposal}, checked with the step's schema and the id lists {@link #referenceData} gives. An id outside the
+     * lists is refused by name rather than dropped, so the Trợ lý ngoài can pick again. Lesson content is never part of
+     * it: the outline's schema has no field for it.
      */
     public SessionView propose(long sessionId, int step, JsonNode proposal) {
         Actor actor = access.actor();
         long ownerOrgId = sessions.externalOwnerOrg(actor);
-        SessionRow session = sessions.ownedExternal(sessionId);
+        SessionRow session = sessions.owned(sessionId);
         requireWaiting(session, step);
         if (!(proposal instanceof ObjectNode object)) {
             throw new ProposalRefused("proposal must be an object with the fields of step " + step + ".");
@@ -114,7 +113,8 @@ public class ExternalDrafting {
             if (!drafting.storeExternalProposal(sessionId, step, write(checked.proposal()), write(checked.notes()))) {
                 throw new ProposalRefused("Step " + step + " no longer waits for a proposal.");
             }
-            // As with the worker's proposal: the outline and questions are AI content on the page from now on.
+            // The outline and questions are AI content on the page from now on: the author may keep them with the
+            // page's own "Lưu nháp" instead of "Đã chốt", and publishing must still ask to confirm the review.
             if ((step == DraftingStates.OUTLINE_STEP || step == DraftingStates.RULES_STEP)
                 && locked.revisionId() != null) {
                 drafting.markAiGenerated(locked.revisionId());
@@ -122,12 +122,12 @@ public class ExternalDrafting {
             drafting.touchSession(sessionId);
         });
 
-        return sessions.getExternal(sessionId);
+        return sessions.get(sessionId);
     }
 
     /** Step number to what the author confirmed there, for the caller's own Trợ lý ngoài session. */
     public Map<Integer, JsonNode> confirmed(long sessionId) {
-        sessions.ownedExternal(sessionId);
+        sessions.owned(sessionId);
         Map<Integer, JsonNode> values = new LinkedHashMap<>();
         drafting.confirmedValues(sessionId).forEach((step, text) -> values.put(step, read(text)));
         return values;
@@ -170,7 +170,7 @@ public class ExternalDrafting {
             answer.putArray("unsure");
         }
         requireSchema(1, GenerationSchemas.draftBasics(answer));
-        int limit = CourseDraftingProposer.CANDIDATES;
+        int limit = ExternalProposals.CANDIDATES;
         List<Candidate> programmes = drafting.programmes(ownerOrgId, limit);
         List<Candidate> modules = drafting.modules(ownerOrgId, limit);
         Map<Long, Candidate> programmeById = programmes.stream()
@@ -197,8 +197,8 @@ public class ExternalDrafting {
             }
         }
 
-        return CourseDraftingProposer.checkedBasics(answer, json.createObjectNode(), programmes, modules,
-            CourseDraftingProposer.freeCode(drafting), null);
+        return ExternalProposals.checkedBasics(answer, programmes, modules,
+            ExternalProposals.freeCode(drafting));
     }
 
     private Proposal outline(ObjectNode answer) {
@@ -207,12 +207,12 @@ public class ExternalDrafting {
         answer.path("chapters").forEach(chapter -> chapter.path("lessons").forEach(lesson -> section(lesson,
             sections)));
 
-        return CourseDraftingProposer.checkedOutline(answer, sections, null);
+        return ExternalProposals.checkedOutline(answer, sections);
     }
 
     private Proposal rules(ObjectNode answer) {
         requireSchema(3, GenerationSchemas.draftRules(answer));
-        List<Choice> competencies = drafting.competencies(CourseDraftingProposer.CANDIDATES);
+        List<Choice> competencies = drafting.competencies(ExternalProposals.CANDIDATES);
         Long competencyId = id(answer, "competencyId");
         if (competencyId != null && competencies.stream().noneMatch(choice -> choice.id() == competencyId)) {
             throw new ProposalRefused("proposal.competencyId is not one of the competencies get_reference_data "
@@ -221,14 +221,14 @@ public class ExternalDrafting {
         Map<String, String> sections = new LinkedHashMap<>();
         answer.path("questions").forEach(question -> section(question, sections));
 
-        return CourseDraftingProposer.checkedRules(answer, sections, competencies, null);
+        return ExternalProposals.checkedRules(answer, sections, competencies);
     }
 
     private Proposal audience(ObjectNode answer, SessionRow session, Actor actor, long ownerOrgId) {
         requireSchema(4, GenerationSchemas.draftAudience(answer));
         List<DraftingTargets.Target> assignable = targets.assignable(actor.person().id(), ownerOrgId,
-            CourseDraftingProposer.CANDIDATES);
-        Set<String> keys = assignable.stream().map(CourseDraftingProposer::targetKey).collect(Collectors.toSet());
+            ExternalProposals.CANDIDATES);
+        Set<String> keys = assignable.stream().map(ExternalProposals::targetKey).collect(Collectors.toSet());
         JsonNode picks = answer.path("targets");
         for (int i = 0; i < picks.size(); i++) {
             if (!keys.contains(picks.get(i).path("key").asText().strip())) {
@@ -238,7 +238,7 @@ public class ExternalDrafting {
         }
         List<String> blockers = session.revisionId() == null ? List.of() : publishCheck.blockers(session.revisionId());
 
-        return CourseDraftingProposer.checkedAudience(picks, assignable, blockers);
+        return ExternalProposals.checkedAudience(picks, assignable, blockers);
     }
 
     /** The source part a lesson or question names stands for itself: the server never sees the document. */

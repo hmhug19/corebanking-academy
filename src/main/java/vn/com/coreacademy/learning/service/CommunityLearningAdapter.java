@@ -52,10 +52,23 @@ public class CommunityLearningAdapter {
         var revision = repository.require(CourseRevision.class, revisionId);
         var course = repository.require(Course.class, revision.getCourseId());
         access.requireManage(actor, course);
+        return draftContext(course, revision, true);
+    }
+
+    /** Bản nháp mà caller được viết, kể cả người cùng soạn; canManage cho biết họ có quản lý khóa không. */
+    public RevisionContext writable(Long revisionId) {
+        var actor = access.actor();
+        var revision = repository.require(CourseRevision.class, revisionId);
+        var course = repository.require(Course.class, revision.getCourseId());
+        access.requireWrite(actor, course);
+        return draftContext(course, revision, access.canManage(actor, course));
+    }
+
+    private RevisionContext draftContext(Course course, CourseRevision revision, boolean manager) {
         if (!"draft".equals(revision.getState()) || !"active".equals(course.getLifecycleStatus())) {
             throw new BusinessException(LearningResponseCode.CONFLICT);
         }
-        return context(course, revision, true);
+        return context(course, revision, manager);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
