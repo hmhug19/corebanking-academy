@@ -888,4 +888,11 @@ curl "${BASE_URL}/api/v1/reports/learning/groups?groupBy=org&courseId=${COURSE_I
 curl --output learning-report.csv \
   "${BASE_URL}/api/v1/reports/learning/enrollments/export?courseId=${COURSE_ID}&sort=id" \
   --header "Authorization: Bearer ${REPORT_TOKEN}"
+# Hồ sơ học tập: LEARNER_ID là mã cán bộ đang thuộc đơn vị/nhóm của token
+curl "${BASE_URL}/api/v1/reports/learners/${LEARNER_ID}" \
+  --header "Authorization: Bearer ${REPORT_TOKEN}"
+curl "${BASE_URL}/api/v1/reports/learners/${LEARNER_ID}/courses?overdue=true&page=0&size=20" \
+  --header "Authorization: Bearer ${REPORT_TOKEN}"
+curl "${BASE_URL}/api/v1/reports/learners/${LEARNER_ID}/attempts?page=0&size=20" \
+  --header "Authorization: Bearer ${REPORT_TOKEN}"
 ```
