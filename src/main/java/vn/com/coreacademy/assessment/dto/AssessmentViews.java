@@ -474,6 +474,21 @@ public final class AssessmentViews {
                                 BigDecimal scorePercent, Boolean passed) {
     }
 
+    /** Một lượt thi trong Hồ sơ học tập; điểm và kết quả chỉ có khi lượt đã chấm. */
+    public record LearnerAttempt(
+        Long attemptId,
+        String quizTitle,
+        String courseTitle,
+        Integer attemptNo,
+        @Schema(description = "IN_PROGRESS, SUBMITTED, AUTO_SUBMITTED hoặc VOIDED.") String status,
+        Instant startedAt,
+        Instant submittedAt,
+        Integer correctCount,
+        Integer totalQuestions,
+        BigDecimal scorePercent,
+        Boolean passed) {
+    }
+
     public record ReportResultRow(
         Long attemptId,
         Long quizId,

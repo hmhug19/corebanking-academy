@@ -1437,6 +1437,7 @@ nếu đã áp dụng; thay đổi comment trong source không phải nâng cấ
 | GET `/api/v1/reports/learning/enrollments/export` | CSV cùng filter/scope/sort, tối đa 10.000 dòng |
 | GET `/api/v1/reports/learners/{userId}` | Hồ sơ học tập: một người là ai và số khóa theo trạng thái |
 | GET `/api/v1/reports/learners/{userId}/courses` | Hồ sơ học tập: từng khóa của người đó |
+| GET `/api/v1/reports/learners/{userId}/attempts` | Hồ sơ học tập: các lần thi (module Assessment, xem ASSESSMENT.md) |
 
 ### Trang chủ và quy ước hiển thị
 

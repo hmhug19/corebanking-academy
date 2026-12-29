@@ -188,6 +188,11 @@ public class LearningAssessmentAccess {
         return ids.isEmpty() ? Map.of() : identity.teamNames(ids);
     }
 
+    /** Tên khóa theo bản đang mở; khóa chưa xuất bản lấy bản mới nhất. */
+    public Map<Long, String> courseTitles(Collection<Long> ids) {
+        return ids.isEmpty() ? Map.of() : repository.courseTitles(ids);
+    }
+
     /** Caller phải có quyền quản lý khóa theo role/scope hiện tại (cùng quy tắc với biên soạn khóa học). */
     public ManagedCourse requireManagedCourse(Long courseId) {
         Actor actor = access.actor();

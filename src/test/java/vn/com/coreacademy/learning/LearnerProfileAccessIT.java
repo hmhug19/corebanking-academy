@@ -26,7 +26,7 @@ import static vn.com.coreacademy.assessment.support.AssessmentFixtures.ADMIN;
 class LearnerProfileAccessIT extends AssessmentIntegrationTest {
     private static final String PROFILE = "/api/v1/reports/learners/{u}";
     private static final String COURSES = PROFILE + "/courses";
-    private static final List<String> ENDPOINTS = List.of(PROFILE, COURSES);
+    private static final List<String> ENDPOINTS = List.of(PROFILE, COURSES, PROFILE + "/attempts");
 
     @Autowired
     private MockMvc mvc;
