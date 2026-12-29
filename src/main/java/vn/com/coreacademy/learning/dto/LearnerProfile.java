@@ -2,6 +2,7 @@ package vn.com.coreacademy.learning.dto;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -17,7 +18,9 @@ public final class LearnerProfile {
         @Schema(description = "Đơn vị hiện tại; null khi chưa có.") String orgName,
         @Schema(description = "Nhóm hiện tại; null khi chưa có.") String teamName,
         @Schema(description = "active, locked hoặc inactive.") String accountStatus,
-        Counts counts) {
+        Counts counts,
+        @Schema(description = "Lộ trình người này đang theo hoặc đã xong; rỗng khi không có.")
+        List<Path> paths) {
     }
 
     @Schema(description = "Mỗi khóa đếm một lần, theo lần học hiện hành như báo cáo đào tạo.")
@@ -27,6 +30,20 @@ public final class LearnerProfile {
         Long inProgress,
         Long notStarted,
         @Schema(description = "Trùng với inProgress và notStarted, không cộng thêm vào courses.") Long overdue) {
+    }
+
+    /** Tiến độ một lộ trình, đúng như học viên thấy ở lộ trình của mình. */
+    public record Path(
+        Long pathId,
+        String name,
+        @Schema(description = "not_started, in_progress hoặc completed.") String state,
+        Integer stagesDone,
+        Integer stagesTotal,
+        @Schema(description = "Chặng đang mở; null khi đã xong hoặc chặng kế tiếp chưa mở.") String currentStageName,
+        Instant currentStageDueAt,
+        Boolean overdue,
+        Integer requiredDone,
+        Integer requiredTotal) {
     }
 
     public record Course(

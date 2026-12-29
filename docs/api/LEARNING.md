@@ -1507,6 +1507,10 @@ vẫn còn lượt học cũ.
 `overdue` trùng với inProgress và notStarted. Kiểm tra nằm ở `LearningAssessmentAccess.requireOverseenPerson`; module
 khác cần tra cứu từng người phải dùng đúng hàm này. Lần bị từ chối ghi log mã người gọi và lý do, không ghi mã được hỏi.
 
+`paths` là các lộ trình người đó đang theo hoặc đã xong, tính bằng đúng mã của `/me/learning/paths` nên khớp với màn
+của học viên; bỏ lộ trình chỉ được xem tham khảo, đã rút hoặc đã dừng vì rời nhóm. `currentStageName` là null khi đã
+xong hoặc chặng kế tiếp chưa mở.
+
 `/courses` nhận `status` (not_started/in_progress/completed), `overdue`, `page`, `size` (mặc định 20, tối đa 100) và
 `sort` như báo cáo chi tiết; mặc định `enrolledAt,desc`. Mỗi số trong `counts` bằng `totalElements` khi lọc tương ứng.
 Khóa tạm dừng hoặc lưu trữ vẫn có, khóa đã rút thì không; học lại chỉ hiện lần mới nhất; lượt giao chưa đến ngày bắt

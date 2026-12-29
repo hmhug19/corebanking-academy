@@ -13,9 +13,12 @@ import vn.com.coreacademy.common.dto.PageResponse;
 import vn.com.coreacademy.common.web.PageQuery;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Account;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
+import vn.com.coreacademy.learning.constants.LearningCodes.PathStageState;
 import vn.com.coreacademy.learning.dto.LearnerProfile;
 import vn.com.coreacademy.learning.dto.LearningAnalytics;
 import vn.com.coreacademy.learning.dto.LearningAnalytics.Enrollment;
+import vn.com.coreacademy.learning.dto.LearningPathViews.PathDetail;
+import vn.com.coreacademy.learning.dto.LearningPathViews.PathStage;
 import vn.com.coreacademy.learning.dto.LearningReportFilter;
 import vn.com.coreacademy.learning.repository.custom.LearningAnalyticsRepository;
 import vn.com.coreacademy.learning.repository.custom.LearningAnalyticsRepository.Criteria;
@@ -31,6 +34,7 @@ import vn.com.coreacademy.learning.repository.custom.LearningAnalyticsRepository
 public class LearnerProfileService {
     private final LearningAssessmentAccess access;
     private final LearningAnalyticsRepository analytics;
+    private final LearningPathService paths;
 
     public LearnerProfile.Overview overview(String userId) {
         Account account = access.requireOverseenPerson(userId);
@@ -41,7 +45,17 @@ public class LearnerProfileService {
             person.orgId() == null ? null : access.orgNames(List.of(person.orgId())).get(person.orgId()),
             person.teamId() == null ? null : access.teamNames(List.of(person.teamId())).get(person.teamId()),
             account.status(), new LearnerProfile.Counts(counts.enrollments(), counts.completed(), counts.inProgress(),
-                counts.notStarted(), counts.overdue()));
+                counts.notStarted(), counts.overdue()),
+            paths.followedBy(person).stream().map(LearnerProfileService::path).toList());
+    }
+
+    private static LearnerProfile.Path path(PathDetail path) {
+        PathStage current = LearningPathService.currentStage(path);
+        int stagesDone = (int) path.stages().stream()
+            .filter(stage -> PathStageState.COMPLETED.equals(stage.state())).count();
+        return new LearnerProfile.Path(path.pathId(), path.name(), path.state(), stagesDone, path.stages().size(),
+            current == null ? null : current.name(), current == null ? null : current.dueAt(),
+            current != null && current.overdue(), path.requiredDone(), path.requiredTotal());
     }
 
     public PageResponse<LearnerProfile.Course> courses(String userId, String status, Boolean overdue, int page,
