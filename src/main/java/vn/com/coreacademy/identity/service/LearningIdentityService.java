@@ -39,6 +39,10 @@ public class LearningIdentityService {
     public record Actor(Person person, List<RoleGrant> grants) {
     }
 
+    /** status: active, locked hoặc inactive. */
+    public record Account(Person person, String status) {
+    }
+
     public record TeamInfo(Long id, Long orgId, String name) {
     }
 
@@ -59,6 +63,13 @@ public class LearningIdentityService {
     public Optional<Person> person(String id) {
         return users.findById(id)
             .map(user -> new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()));
+    }
+
+    /** Như {@link #person} kèm trạng thái tài khoản, cho màn hình phải nói rõ tài khoản đã khóa hoặc ngừng hoạt động. */
+    public Optional<Account> account(String id) {
+        return users.findById(id).map(user -> new Account(
+            new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()),
+            user.getStatus().getValue()));
     }
 
     /**

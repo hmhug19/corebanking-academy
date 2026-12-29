@@ -1435,6 +1435,7 @@ nếu đã áp dụng; thay đổi comment trong source không phải nâng cấ
 | GET `/api/v1/reports/learning/enrollments` | Chi tiết học viên/khóa, phân trang |
 | GET `/api/v1/reports/learning/groups?groupBy=course` | Tổng hợp theo user/course/program/org/team |
 | GET `/api/v1/reports/learning/enrollments/export` | CSV cùng filter/scope/sort, tối đa 10.000 dòng |
+| GET `/api/v1/reports/learners/{userId}` | Hồ sơ học tập: một người là ai và số khóa theo trạng thái |
 
 ### Trang chủ và quy ước hiển thị
 
@@ -1485,6 +1486,24 @@ Scope theo grant hiện tại của SUPER_ADMIN/ADMIN/INSTRUCTOR/REPORT_VIEWER: 
 OWN không cấp quyền báo cáo; học viên dùng các API `/me`. Bộ lọc chỉ thu hẹp scope. Dữ liệu tiến độ quản lý xét
 org/team snapshot của enrollment, báo cáo Assessment xét snapshot lúc thi; không tự coi hai mốc này là giống nhau.
 Không trả mật khẩu, đáp án, storage key hoặc raw token. Người xem báo cáo không có quyền sửa dữ liệu qua các API này.
+
+### Hồ sơ học tập của một người
+
+`GET /api/v1/reports/learners/{userId}` chỉ đọc, dành cho người phụ trách. Dùng cùng grant với báo cáo ở trên nhưng
+so với đơn vị và nhóm **hiện tại** của người đó, không phải snapshot lúc ghi danh. Vì vậy số liệu có thể khác báo cáo
+với người đã chuyển nhóm: quản lý nhóm mới xem được toàn bộ lịch sử, quản lý nhóm cũ không mở được dù báo cáo của họ
+vẫn còn lượt học cũ.
+
+| Trường hợp | Trả về |
+|---|---|
+| Không có grant báo cáo, hoặc chỉ có OWN | HTTP 403 `CORE-ACCESS_DENIED` |
+| Mã không tồn tại, hoặc người ngoài phạm vi | `LEARNING-NOT_FOUND`, cùng một nội dung để không xác nhận mã cán bộ |
+| Người chưa có đơn vị và nhóm | Chỉ GLOBAL mở được |
+| Tài khoản khóa, ngừng hoạt động hoặc không phải học viên | Mở được; `accountStatus` là active/locked/inactive, phần không có dữ liệu là 0 hoặc rỗng |
+
+`counts` có courses/completed/inProgress/notStarted/overdue, mỗi khóa đếm một lần theo cycle hiện hành như báo cáo;
+`overdue` trùng với inProgress và notStarted. Kiểm tra nằm ở `LearningAssessmentAccess.requireOverseenPerson`; module
+khác cần tra cứu từng người phải dùng đúng hàm này. Lần bị từ chối ghi log mã người gọi và lý do, không ghi mã được hỏi.
 
 ### Hiệu năng và đồng bộ
 
