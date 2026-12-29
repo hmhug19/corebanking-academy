@@ -130,6 +130,7 @@ public class LessonFeedbackReadRepository {
         left join learning_hub.course_revisions r on r.revision_id = c.published_revision_id
         where not f.is_deleted and f.kind in ('question', 'report')
           and (cast(:status as varchar) is null or f.status = cast(:status as varchar))
+          and (cast(:courseId as bigint) is null or f.course_id = cast(:courseId as bigint))
           and (:global or c.owner_org_id in (:orgIds) or c.owner_team_id in (:teamIds)
                or (:own and c.owner_user_id = :userId))
         """;
@@ -140,7 +141,8 @@ public class LessonFeedbackReadRepository {
     }
 
     /** Câu hỏi và báo nội dung trên các khóa trong phạm vi, mới nhất trước; `status` null là mọi trạng thái. */
-    public List<InstructorRow> instructorFeedback(ManageScope scope, String status, int offset, int limit) {
+    public List<InstructorRow> instructorFeedback(ManageScope scope, String status, Long courseId, int offset,
+                                                  int limit) {
         List<?> rows = entityManager.createNativeQuery("""
             select f.feedback_id, f.kind, f.body, f.anchor_type, f.block_id, f.pdf_page, f.video_second, f.status,
                    f.reply, f.reply_time, f.create_time, f.lesson_id, l.title, f.course_id, c.code,
@@ -149,6 +151,7 @@ public class LessonFeedbackReadRepository {
             order by f.create_time desc, f.feedback_id desc
             """)
             .setParameter("status", status)
+            .setParameter("courseId", courseId)
             .setParameter("global", scope.global())
             .setParameter("orgIds", ids(scope.orgIds()))
             .setParameter("teamIds", ids(scope.teamIds()))
@@ -167,9 +170,10 @@ public class LessonFeedbackReadRepository {
         }).toList();
     }
 
-    public long instructorFeedbackCount(ManageScope scope, String status) {
+    public long instructorFeedbackCount(ManageScope scope, String status, Long courseId) {
         return ((Number) entityManager.createNativeQuery("select count(*) " + INSTRUCTOR_FROM)
             .setParameter("status", status)
+            .setParameter("courseId", courseId)
             .setParameter("global", scope.global())
             .setParameter("orgIds", ids(scope.orgIds()))
             .setParameter("teamIds", ids(scope.teamIds()))

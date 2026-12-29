@@ -942,13 +942,37 @@ Quy tắc:
 
 | API | Trách nhiệm |
 |---|---|
-| GET `/api/v1/instructor/feedback?status&page&size` | `PageResponse<InstructorFeedbackView>`, mới nhất trước; `status` (`new`, `answered`, `resolved`) bỏ trống là mọi trạng thái; `size` mặc định 20, tối đa 100 |
-| GET `/api/v1/instructor/feedback/summary` | `{ newCount }`: số câu hỏi và báo nội dung chưa trả lời; `0` với người không quản lý khóa nào |
+| GET `/api/v1/instructor/feedback?status&courseId&page&size` | `PageResponse<InstructorFeedbackView>`, mới nhất trước; `status` (`new`, `answered`, `resolved`) bỏ trống là mọi trạng thái; `courseId` bỏ trống là mọi khóa, khóa không quản lý cho trang rỗng; `size` mặc định 20, tối đa 100 |
+| GET `/api/v1/instructor/feedback/summary?courseId` | `{ newCount }`: số câu hỏi và báo nội dung chưa trả lời, của một khóa khi có `courseId`; `0` với người không quản lý khóa nào |
 | POST `/api/v1/instructor/feedback/{feedbackId}/reply` | Body `{ reply, resolve? }` → `FeedbackView` |
 
 - `InstructorFeedbackView { id, kind, text, anchor, status, reply, replyTime, createTime, lessonId, lessonTitle, courseId, courseCode, courseTitle, authorName }`; `kind` chỉ là `question` hoặc `report`. Nhận xét và đánh giá không hiện ở đây.
 - **Phạm vi xem** giống tìm kiếm khóa `MANAGE`: toàn cục, đơn vị, nhóm hoặc khóa do chính caller tạo. Người không quản lý khóa nào nhận trang rỗng, không phải 403.
 - **Trả lời**: người gọi phải quản lý đúng khóa chứa bài, nếu không là 403. `reply` cắt khoảng trắng, 1 đến 1.000 ký tự (`CORE-VALIDATION_FAILED` field `reply`). `status` thành `answered`, hoặc `resolved` khi `resolve = true`. Trả lời lại thay nội dung cũ. Nhận xét hoặc mục không tồn tại là `LEARNING-NOT_FOUND`. Chạy dưới khóa advisory `lesson-feedback-reply:{id}`.
+
+### Theo dõi khóa học
+
+Trang của một khóa cho người quản lý khóa. Mọi API có tiền tố `/api/v1/instructor/courses/{courseId}/follow-up`.
+
+| API | Trách nhiệm |
+|---|---|
+| GET `` | `Overview`: tên khóa, phiên bản đã xuất bản, `open`, `idleDays`, `counts`, `waitingQuestions`, `teams` có học viên |
+| GET `/learners?state&q&teamId&revisionId&stoppedLessonId&stoppedAtFinalExam&page&size&sort` | `PageResponse<Learner>`; `state` = `attention` (quá hạn, chậm, chưa học), `overdue`, `slow`, `not_started`, `completed`; sort `dueAt` (mặc định), `lastActivityAt`, `progressPercent`, `id`, giá trị trống luôn ở cuối |
+| GET `/lessons?revisionId` | `LessonStops`: bài học viên đang dừng của một phiên bản, mặc định bản đã xuất bản |
+| GET `/questions?quizId&page&size` | Câu hỏi hay sai, xem [ASSESSMENT.md](ASSESSMENT.md) |
+| POST `/remind` | `{ userIds }` (1–100) → `{ results: [{ userId, fullName, code }], emailExpected, withoutEmail }` |
+| POST `/extend` | `{ learners: [{ userId, shownDueAt }] (1–100), dueAt, reason (1–500) }` → `{ results }` |
+
+- **Quyền** xét theo khóa (`requireManage`), không theo phạm vi báo cáo: người quản lý khóa thấy mọi học viên, kể cả của đơn vị được chia sẻ; người khác nhận 403. Phạm vi của báo cáo không đổi.
+- **Một dòng mỗi người**: lần học hiện hành, hạn và quá hạn lấy từ chính nguồn của báo cáo đào tạo. `counts.notStarted` ít hơn báo cáo đúng bằng `notOpen` (nghĩa vụ duy nhất chưa đến ngày mở).
+- **Trạng thái** lấy cái đầu tiên đúng: `completed`, `overdue`, `slow` (đang học, không hoạt động từ 7 × 24 giờ), `not_open`, `not_started`, `in_progress`. Hoạt động gần nhất gồm lần truy cập, lượt thi và câu trả lời Nhập vai, vì hai loại sau không cập nhật `last_access_at`. Số ngày là hằng `LearningLimits.FOLLOW_UP_IDLE_DAYS`.
+- **Đang dừng ở bài**: người đang học và không hoạt động từ 7 ngày, kể cả quá hạn, đếm một lần: bài mở gần nhất chưa xong (`opened`), rồi bài bắt buộc chưa xong kế tiếp (`notOpened`; `failed` nếu là bài quiz đã nộp mà chưa đạt), rồi bài kiểm tra cuối khóa, còn lại là `unknownPosition`. Đây là vị trí hiện tại, không phải lịch sử. Không cộng các phiên bản vì bài của chúng không nối được với nhau.
+- **Nhắc học**: vào nghĩa vụ giao tay có hạn sớm nhất, cùng khóa chống trùng với API 39 nên mỗi nghĩa vụ tối đa một lần mỗi ngày (Asia/Ho_Chi_Minh) ở cả hai nơi.
+- **Gia hạn**: chỉ đổi hạn của người được chọn, `dueAt` phải ở tương lai và sau hạn hiện tại. Mọi nghĩa vụ sớm hơn hạn mới cùng dời, hoặc không cái nào. Với từng nghĩa vụ, người gọi phải quản lý được đợt giao hoặc chính mình đã giao; quyền sửa cả đợt giao không đổi. Lời nhắc tự động dời theo. Đổi lịch cả đợt (API 38) ghi đè hạn riêng.
+- **Mã kết quả**: `DONE`, `ALREADY_REMINDED_TODAY`, `COMPLETED`, `NO_OBLIGATION`, `NO_DUE_DATE`, `NOT_OPEN_YET`, `MANAGED_BY_PATH`, `NOT_ALLOWED`, `NOT_LATER`, `CHANGED` (hạn khác `shownDueAt`), `NOT_A_LEARNER`. `remindBlockedBy`, `extendBlockedBy` của từng dòng dùng cùng mã; server kiểm lại khi thực hiện.
+- Khóa tạm dừng, lưu trữ hoặc chưa xuất bản: vẫn đọc được, hai POST trả `LEARNING-NOT_AVAILABLE`.
+- Mỗi người được nhắc hoặc gia hạn có một dòng audit (`LEARNING_ASSIGNMENT_REMINDED`, `LEARNING_DUE_DATE_EXTENDED` kèm hạn cũ, hạn mới, lý do). Log chỉ có mã khóa và số người theo mã kết quả.
+- Cần chỉ mục của `docs/sql/upgrade/2026-12-28-quiz-attempts-enrollment-index.sql`.
 
 ### Chứng nhận
 

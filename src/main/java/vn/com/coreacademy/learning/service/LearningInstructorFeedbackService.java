@@ -49,26 +49,29 @@ public class LearningInstructorFeedbackService {
     private final LessonFeedbackReadRepository reads;
     private final LessonFeedbackMapper mapper;
 
-    /** Trang câu hỏi và báo nội dung của các khóa người gọi quản lý, mới nhất trước; status null là mọi trạng thái. */
-    public PageResponse<InstructorFeedbackView> list(String status, int page, int size) {
+    /**
+     * Trang câu hỏi và báo nội dung của các khóa người gọi quản lý, mới nhất trước; status null là mọi trạng thái,
+     * courseId null là mọi khóa. Khóa ngoài phạm vi cho trang rỗng.
+     */
+    public PageResponse<InstructorFeedbackView> list(String status, Long courseId, int page, int size) {
         ManageScope scope = scope();
         if (scope.isEmpty()) {
             return PageResponse.from(new PageImpl<>(List.of(), PageRequest.of(page, size), 0));
         }
-        long total = reads.instructorFeedbackCount(scope, status);
+        long total = reads.instructorFeedbackCount(scope, status, courseId);
         long offset = (long) page * size;
         List<InstructorRow> rows = offset >= total ? List.of()
-            : reads.instructorFeedback(scope, status, (int) offset, size);
+            : reads.instructorFeedback(scope, status, courseId, (int) offset, size);
         Map<String, String> names = identity.fullNames(rows.stream().map(InstructorRow::userId).distinct().toList());
         List<InstructorFeedbackView> items = rows.stream().map(row -> view(row, names.get(row.userId()))).toList();
         return PageResponse.from(new PageImpl<>(items, PageRequest.of(page, size), total));
     }
 
     /** Số câu hỏi và báo nội dung chưa trả lời; 0 với người không quản lý khóa nào, như một học viên. */
-    public InstructorFeedbackSummary summary() {
+    public InstructorFeedbackSummary summary(Long courseId) {
         ManageScope scope = scope();
         return new InstructorFeedbackSummary(scope.isEmpty() ? 0
-            : reads.instructorFeedbackCount(scope, FeedbackStatus.NEW));
+            : reads.instructorFeedbackCount(scope, FeedbackStatus.NEW, courseId));
     }
 
     /**

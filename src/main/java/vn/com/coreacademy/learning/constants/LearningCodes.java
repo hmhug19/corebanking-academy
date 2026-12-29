@@ -554,6 +554,59 @@ public final class LearningCodes {
         }
     }
 
+    /** Trạng thái của một học viên trên trang theo dõi khóa; mỗi người đúng một, xét theo thứ tự khai báo. */
+    public static final class FollowUpState {
+        public static final String COMPLETED = "completed";
+        public static final String OVERDUE = "overdue";
+        public static final String SLOW = "slow";
+        public static final String NOT_OPEN = "not_open";
+        public static final String NOT_STARTED = "not_started";
+        public static final String IN_PROGRESS = "in_progress";
+
+        private FollowUpState() {
+        }
+    }
+
+    /** Bộ lọc danh sách học viên; overdue và not_started có thể trùng người, như số liệu của báo cáo. */
+    public static final class FollowUpFilter {
+        public static final String ATTENTION = "attention";
+        public static final String PATTERN = ATTENTION + "|" + FollowUpState.OVERDUE + "|" + FollowUpState.SLOW + "|"
+            + FollowUpState.NOT_STARTED + "|" + FollowUpState.COMPLETED;
+
+        private FollowUpFilter() {
+        }
+    }
+
+    /** Vị trí của học viên đang dừng. */
+    public static final class StopKind {
+        public static final String OPENED = "opened";
+        public static final String NOT_OPENED = "not_opened";
+        public static final String FAILED = "failed";
+        public static final String FINAL_EXAM = "final_exam";
+        public static final String UNKNOWN = "unknown";
+
+        private StopKind() {
+        }
+    }
+
+    /** Kết quả nhắc hoặc gia hạn của từng người. */
+    public static final class FollowUpResult {
+        public static final String DONE = "DONE";
+        public static final String ALREADY_REMINDED_TODAY = "ALREADY_REMINDED_TODAY";
+        public static final String COMPLETED = "COMPLETED";
+        public static final String NO_OBLIGATION = "NO_OBLIGATION";
+        public static final String NO_DUE_DATE = "NO_DUE_DATE";
+        public static final String NOT_OPEN_YET = "NOT_OPEN_YET";
+        public static final String MANAGED_BY_PATH = "MANAGED_BY_PATH";
+        public static final String NOT_ALLOWED = "NOT_ALLOWED";
+        public static final String NOT_LATER = "NOT_LATER";
+        public static final String CHANGED = "CHANGED";
+        public static final String NOT_A_LEARNER = "NOT_A_LEARNER";
+
+        private FollowUpResult() {
+        }
+    }
+
     public static final class AuditAction {
         public static final String ENROLLMENT_TRANSFERRED = "LEARNING_ENROLLMENT_TRANSFERRED";
         public static final String RELEARNING_ASSIGNED = "LEARNING_RELEARNING_ASSIGNED";
@@ -573,6 +626,7 @@ public final class LearningCodes {
         public static final String COURSE_PUBLISHED = "LEARNING_COURSE_PUBLISHED";
         public static final String COURSE_SHARED = "LEARNING_COURSE_SHARED";
         public static final String COURSE_STATE_CHANGED = "LEARNING_COURSE_STATE_CHANGED";
+        public static final String DUE_DATE_EXTENDED = "LEARNING_DUE_DATE_EXTENDED";
         public static final String DRAFT_CREATED = "LEARNING_DRAFT_CREATED";
         public static final String DRAFT_SAVED = "LEARNING_DRAFT_SAVED";
         public static final String FIELD_DELETED = "LEARNING_FIELD_DELETED";

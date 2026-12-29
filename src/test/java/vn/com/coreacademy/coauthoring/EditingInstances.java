@@ -186,8 +186,9 @@ class EditingInstances {
             return !closed.isDone();
         }
 
+        /** Dọn dẹp cuối test; trên máy chậm, máy chủ có thể đã ngắt trang này trước vì im lặng quá 3 giây. */
         void close() {
-            socket.sendClose(WebSocket.NORMAL_CLOSURE, "").join();
+            socket.sendClose(WebSocket.NORMAL_CLOSURE, "").exceptionally(alreadyClosed -> socket).join();
         }
 
         /** Máy bị gập: không trả lời ping nữa nhưng cũng không đóng. */

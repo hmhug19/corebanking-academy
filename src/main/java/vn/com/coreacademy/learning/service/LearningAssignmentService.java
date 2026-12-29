@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -437,26 +436,16 @@ public class LearningAssignmentService {
         }
 
         Instant now = Instant.now();
-        LocalDate day = LearningActivityService.localDate(now);
         Map<String, AssignmentRecipient> pending = new LinkedHashMap<>();
         for (AssignmentRecipient recipient : repository.unfinishedRecipients(id)) {
-            pending.put(ReminderKey.MANUAL_PREFIX + recipient.getId() + ":" + day, recipient);
+            pending.put(manualReminderKey(recipient, now), recipient);
         }
         if (!pending.isEmpty()) {
             repository.existingReminderKeys(pending.keySet()).forEach(pending::remove);
         }
-        for (var entry : pending.entrySet()) {
-            AssignmentRecipient recipient = entry.getValue();
-            LearningReminder reminder = new LearningReminder();
-            reminder.setRecipientId(recipient.getId());
-            reminder.setScheduledAt(now);
-            reminder.setDueAtSnapshot(recipient.getEffectiveDueAt() == null
-                ? assignment.getDueAt() : recipient.getEffectiveDueAt());
-            reminder.setChannel(ReminderChannel.IN_APP);
-            reminder.setStatus(ReminderStatus.PENDING);
-            reminder.setAttemptCount(0);
-            reminder.setIdempotencyKey(entry.getKey());
-            repository.save(reminder, actor.person().id());
+        for (AssignmentRecipient recipient : pending.values()) {
+            remindRecipient(recipient, recipient.getEffectiveDueAt() == null
+                ? assignment.getDueAt() : recipient.getEffectiveDueAt(), now, actor.person().id());
         }
         audit.record(actor.person().id(), AuditAction.ASSIGNMENT_REMINDED, "course_assignment", id.toString(),
             assignment.getAssigningOrgId(), Map.of("recipientCount", pending.size()));
@@ -804,6 +793,34 @@ public class LearningAssignmentService {
     private void requireActive(CourseAssignment assignment) {
         if (!AssignmentStatus.ACTIVE.equals(assignment.getStatus())) {
             throw new BusinessException(LearningResponseCode.CONFLICT);
+        }
+    }
+
+    /** Khóa chống trùng của lời nhắc do quản lý bấm: một nghĩa vụ, một ngày (Asia/Ho_Chi_Minh). */
+    static String manualReminderKey(AssignmentRecipient recipient, Instant now) {
+        return ReminderKey.MANUAL_PREFIX + recipient.getId() + ":" + LearningActivityService.localDate(now);
+    }
+
+    /** Tạo lời nhắc ngay cho một người. Bên gọi giữ khóa ghi, đã kiểm quyền và chưa nhắc trong ngày. */
+    void remindRecipient(AssignmentRecipient recipient, Instant dueAt, Instant now, String actor) {
+        LearningReminder reminder = new LearningReminder();
+        reminder.setRecipientId(recipient.getId());
+        reminder.setScheduledAt(now);
+        reminder.setDueAtSnapshot(dueAt);
+        reminder.setChannel(ReminderChannel.IN_APP);
+        reminder.setStatus(ReminderStatus.PENDING);
+        reminder.setAttemptCount(0);
+        reminder.setIdempotencyKey(manualReminderKey(recipient, now));
+        repository.save(reminder, actor);
+    }
+
+    /** Đổi hạn riêng của một người, giữ hạn của đợt; lời nhắc tự động dời theo như khi đổi lịch cả đợt. */
+    void extendRecipient(AssignmentRecipient recipient, CourseAssignment assignment, Instant dueAt, String actor) {
+        recipient.setEffectiveDueAt(dueAt);
+        repository.save(recipient, actor);
+        cancelPendingReminders(recipient.getId(), actor);
+        if (Boolean.TRUE.equals(assignment.getReminderEnabled())) {
+            createReminder(recipient, assignment.getReminderDaysBefore(), actor);
         }
     }
 
