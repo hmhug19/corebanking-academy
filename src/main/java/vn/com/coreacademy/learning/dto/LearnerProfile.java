@@ -1,5 +1,6 @@
 package vn.com.coreacademy.learning.dto;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -26,5 +27,23 @@ public final class LearnerProfile {
         Long inProgress,
         Long notStarted,
         @Schema(description = "Trùng với inProgress và notStarted, không cộng thêm vào courses.") Long overdue) {
+    }
+
+    public record Course(
+        Long courseId,
+        String courseCode,
+        String courseTitle,
+        String programName,
+        @Schema(description = "not_started, in_progress hoặc completed.") String status,
+        BigDecimal progressPercent,
+        Boolean assigned,
+        Boolean mandatory,
+        Instant enrolledAt,
+        Instant lastAccessAt,
+        Instant completedAt,
+        Instant dueAt,
+        Boolean overdue,
+        @Schema(description = "Nhóm lúc ghi danh; null khi trùng nhóm hiện tại hoặc không được ghi lại.")
+        String enrolledTeamName) {
     }
 }

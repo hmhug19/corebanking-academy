@@ -2,15 +2,20 @@ package vn.com.coreacademy.learning.service;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.com.coreacademy.common.dto.PageResponse;
+import vn.com.coreacademy.common.web.PageQuery;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Account;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
 import vn.com.coreacademy.learning.dto.LearnerProfile;
 import vn.com.coreacademy.learning.dto.LearningAnalytics;
+import vn.com.coreacademy.learning.dto.LearningAnalytics.Enrollment;
 import vn.com.coreacademy.learning.dto.LearningReportFilter;
 import vn.com.coreacademy.learning.repository.custom.LearningAnalyticsRepository;
 import vn.com.coreacademy.learning.repository.custom.LearningAnalyticsRepository.Criteria;
@@ -37,6 +42,22 @@ public class LearnerProfileService {
             person.teamId() == null ? null : access.teamNames(List.of(person.teamId())).get(person.teamId()),
             account.status(), new LearnerProfile.Counts(counts.enrollments(), counts.completed(), counts.inProgress(),
                 counts.notStarted(), counts.overdue()));
+    }
+
+    public PageResponse<LearnerProfile.Course> courses(String userId, String status, Boolean overdue, int page,
+                                                       int size, String sort) {
+        Person person = access.requireOverseenPerson(userId).person();
+        LearningAnalyticsService.requireSearchableStatus(status);
+        Page<Enrollment> rows = analytics.enrollments(
+            allCoursesOf(person, LearningReportFilter.inState(status, overdue)),
+            PageQuery.of(page, size, sort, LearningAnalyticsRepository.SORTS));
+        Map<Long, String> formerTeams = access.teamNames(rows.stream().map(Enrollment::teamId)
+            .filter(teamId -> teamId != null && !teamId.equals(person.teamId())).distinct().toList());
+
+        return PageResponse.from(rows.map(row -> new LearnerProfile.Course(row.courseId(), row.courseCode(),
+            row.courseTitle(), row.programName(), row.status(), row.progressPercent(), row.assigned(), row.mandatory(),
+            row.enrolledAt(), row.lastAccessAt(), row.completedAt(), row.dueAt(), row.overdue(),
+            row.teamId() == null ? null : formerTeams.get(row.teamId()))));
     }
 
     /** learnerId bỏ điều kiện đơn vị/nhóm lúc ghi danh, nên chỉ dùng cho người đã qua kiểm quyền. */

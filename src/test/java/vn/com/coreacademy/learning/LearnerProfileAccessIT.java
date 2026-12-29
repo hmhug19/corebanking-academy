@@ -25,7 +25,8 @@ import static vn.com.coreacademy.assessment.support.AssessmentFixtures.ADMIN;
  */
 class LearnerProfileAccessIT extends AssessmentIntegrationTest {
     private static final String PROFILE = "/api/v1/reports/learners/{u}";
-    private static final List<String> ENDPOINTS = List.of(PROFILE);
+    private static final String COURSES = PROFILE + "/courses";
+    private static final List<String> ENDPOINTS = List.of(PROFILE, COURSES);
 
     @Autowired
     private MockMvc mvc;
@@ -119,6 +120,8 @@ class LearnerProfileAccessIT extends AssessmentIntegrationTest {
         JsonNode profile = api.ok(newManager, get(PROFILE, moved));
         assertThat(profile.path("teamName").asText()).isEqualTo("Nhóm B");
         assertThat(profile.path("counts").path("courses").asLong()).isEqualTo(1);
+        assertThat(api.ok(newManager, get(COURSES, moved)).path("items").path(0).path("enrolledTeamName").asText())
+            .isEqualTo("Nhóm A");
         assertThat(api.ok(oldManager, get("/api/v1/reports/learning/enrollments?userId={u}", moved))
             .path("totalElements").asLong()).as("báo cáo vẫn theo nhóm lúc ghi danh").isEqualTo(1);
     }

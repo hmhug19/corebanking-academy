@@ -1436,6 +1436,7 @@ nếu đã áp dụng; thay đổi comment trong source không phải nâng cấ
 | GET `/api/v1/reports/learning/groups?groupBy=course` | Tổng hợp theo user/course/program/org/team |
 | GET `/api/v1/reports/learning/enrollments/export` | CSV cùng filter/scope/sort, tối đa 10.000 dòng |
 | GET `/api/v1/reports/learners/{userId}` | Hồ sơ học tập: một người là ai và số khóa theo trạng thái |
+| GET `/api/v1/reports/learners/{userId}/courses` | Hồ sơ học tập: từng khóa của người đó |
 
 ### Trang chủ và quy ước hiển thị
 
@@ -1504,6 +1505,11 @@ vẫn còn lượt học cũ.
 `counts` có courses/completed/inProgress/notStarted/overdue, mỗi khóa đếm một lần theo cycle hiện hành như báo cáo;
 `overdue` trùng với inProgress và notStarted. Kiểm tra nằm ở `LearningAssessmentAccess.requireOverseenPerson`; module
 khác cần tra cứu từng người phải dùng đúng hàm này. Lần bị từ chối ghi log mã người gọi và lý do, không ghi mã được hỏi.
+
+`/courses` nhận `status` (not_started/in_progress/completed), `overdue`, `page`, `size` (mặc định 20, tối đa 100) và
+`sort` như báo cáo chi tiết; mặc định `enrolledAt,desc`. Mỗi số trong `counts` bằng `totalElements` khi lọc tương ứng.
+Khóa tạm dừng hoặc lưu trữ vẫn có, khóa đã rút thì không; học lại chỉ hiện lần mới nhất; lượt giao chưa đến ngày bắt
+đầu không tạo hạn. `enrolledTeamName` là nhóm lúc ghi danh, chỉ có khi khác nhóm hiện tại.
 
 ### Hiệu năng và đồng bộ
 
