@@ -83,6 +83,136 @@ public class LearningDraftTree {
         return deletedLessons;
     }
 
+    /**
+     * Ghi cấu trúc: mục tiêu, chương, chỗ của từng bài, bài mới còn trống và bài bị xóa. Nội dung và version của bài
+     * đang có không bị đụng tới. Trả ID các bài đã xóa.
+     */
+    Set<Long> writeStructure(Long revisionId, LearningRequests.StructureRequest request, String actor) {
+        LearningRequests.DraftContent content = request.content();
+        Stored stored = new Stored(byId(repository.chapters(revisionId), CourseChapter::getId),
+            byId(repository.lessons(revisionId), CourseLesson::getId), Map.of(), Map.of(), Map.of());
+        requireOwnIds(content, stored);
+        requireNamedLessons(request);
+        Set<Long> deleted = new HashSet<>(stored.lessons().keySet());
+        request.chapters().forEach(chapter -> chapter.lessons().forEach(lesson -> deleted.remove(lesson.lessonId())));
+        requireSeen(deleted, request.deletedLessons(), stored);
+
+        deleted.forEach(id -> removeLesson(stored.lessons().get(id)));
+        Set<Long> chapters = new HashSet<>(stored.chapters().keySet());
+        request.chapters().forEach(chapter -> chapters.remove(chapter.chapterId()));
+        chapters.forEach(id -> repository.remove(stored.chapters().get(id)));
+
+        writeObjectives(revisionId, content.objectives(), actor);
+        for (int ci = 0; ci < content.chapters().size(); ci++) {
+            var input = content.chapters().get(ci);
+            CourseChapter chapter = writeChapter(revisionId, input, ci, stored, actor);
+            for (int li = 0; li < input.lessons().size(); li++) {
+                placeLesson(chapter.getId(), input.lessons().get(li), li, stored, actor);
+            }
+        }
+        return deleted;
+    }
+
+    private void placeLesson(Long chapterId, LearningRequests.LessonInput input, int sort, Stored stored,
+                             String actor) {
+        if (input.lessonId() == null) {
+            writeLesson(chapterId, input, sort, stored, actor);
+            return;
+        }
+        CourseLesson lesson = stored.lessons().get(input.lessonId());
+        if (!lesson.getChapterId().equals(chapterId) || lesson.getSortNo() != sort) {
+            repository.placeLesson(lesson, chapterId, sort);
+        }
+    }
+
+    private static void requireNamedLessons(LearningRequests.StructureRequest request) {
+        for (int ci = 0; ci < request.chapters().size(); ci++) {
+            var lessons = request.chapters().get(ci).lessons();
+            for (int li = 0; li < lessons.size(); li++) {
+                var lesson = lessons.get(li);
+                if (lesson.lessonId() == null
+                    && (lesson.title() == null || lesson.title().isBlank() || lesson.lessonType() == null)) {
+                    throw BusinessException.validation("chapters[" + ci + "].lessons[" + li + "].title", "REQUIRED",
+                        "Bài mới cần tên và loại bài.");
+                }
+            }
+        }
+    }
+
+    /** Chỉ xóa bài khi người xóa đã thấy đúng bản đang lưu: xóa theo bản cũ sẽ làm mất phần người khác vừa viết. */
+    private static void requireSeen(Set<Long> deleted, List<LearningRequests.DeletedLesson> seen, Stored stored) {
+        Map<Long, Long> versions = seen.stream().collect(Collectors.toMap(LearningRequests.DeletedLesson::lessonId,
+            LearningRequests.DeletedLesson::expectedVersion, (a, b) -> b));
+        for (Long id : deleted) {
+            if (!stored.lessons().get(id).getRowVersion().equals(versions.get(id))) {
+                throw new BusinessException(LearningResponseCode.CONFLICT);
+            }
+        }
+    }
+
+    private void removeLesson(CourseLesson lesson) {
+        repository.lessonSteps(lesson.getId()).forEach(repository::remove);
+        repository.lessonAssetLinks(lesson.getId()).forEach(repository::remove);
+        repository.lessonBlocks(lesson.getId()).forEach(repository::remove);
+        repository.remove(lesson);
+    }
+
+    /** Ghi một bài tại chỗ của nó; false khi nội dung gửi lên giống bản đang lưu và không có gì được ghi. */
+    boolean writeOne(CourseLesson lesson, LearningRequests.LessonInput input, String actor) {
+        Long id = lesson.getId();
+        Stored stored = new Stored(Map.of(), Map.of(id, lesson),
+            byId(repository.lessonBlocks(id), LessonBlock::getId),
+            repository.lessonAssetLinks(id).stream().collect(Collectors.groupingBy(BlockAsset::getBlockId)),
+            repository.lessonSteps(id).stream().collect(Collectors.groupingBy(ProcessStep::getBlockId)));
+        Set<Long> seen = new HashSet<>();
+        for (int bi = 0; bi < input.blocks().size(); bi++) {
+            requireOwn(input.blocks().get(bi).blockId(), stored.blocks().keySet(), seen,
+                "lesson.blocks[" + bi + "].blockId");
+        }
+        Set<Long> missing = new HashSet<>(stored.blocks().keySet());
+        missing.removeAll(seen);
+        missing.forEach(block -> removeBlock(block, stored));
+        return writeContent(lesson, input, stored, actor);
+    }
+
+    /**
+     * Bài gửi lên với chữ của các khối trang không sửa (keepText) thay bằng chữ đang lưu. Trang sửa chữ theo version
+     * vào một khối đang được gõ chung thì bị từ chối: nó chưa thấy chữ người khác vừa gõ.
+     */
+    LearningRequests.LessonInput keepTexts(Long lessonId, LearningRequests.LessonInput input, Set<Long> live) {
+        Map<Long, LessonBlock> stored = byId(repository.lessonBlocks(lessonId), LessonBlock::getId);
+        Map<Long, List<BlockAsset>> assets = repository.lessonAssetLinks(lessonId).stream()
+            .collect(Collectors.groupingBy(BlockAsset::getBlockId));
+        List<LearningRequests.BlockInput> blocks = input.blocks().stream().map(block ->
+            keepText(block, stored.get(block.blockId()), live)
+                ? withText(block, stored.get(block.blockId()), assets.getOrDefault(block.blockId(), List.of()))
+                : block).toList();
+        return new LearningRequests.LessonInput(input.title(), input.lessonType(), input.estimatedDurationSeconds(),
+            input.isRequired(), input.quizId(), blocks, input.scormPackageId(), input.scormCompletionRule(),
+            input.lessonId());
+    }
+
+    private static boolean keepText(LearningRequests.BlockInput block, LessonBlock stored, Set<Long> live) {
+        if (stored == null || !BlockType.TEXT.equals(block.blockType())
+            || !BlockType.TEXT.equals(stored.getBlockType())) {
+            return false;
+        }
+        if (!block.keepText() && live.contains(block.blockId())
+            && !Objects.equals(cleanLessonHtml(block.body()), stored.getBody())) {
+            throw new BusinessException(LearningResponseCode.CONFLICT);
+        }
+        return block.keepText();
+    }
+
+    private static LearningRequests.BlockInput withText(LearningRequests.BlockInput block, LessonBlock stored,
+                                                        List<BlockAsset> assets) {
+        return new LearningRequests.BlockInput(block.blockType(), block.title(), stored.getBody(),
+            stored.getBodyFormat(), block.completionMode(), block.completionThreshold(), block.isRequired(),
+            assets.stream().map(asset -> new LearningRequests.AssetUse(asset.getAssetId(), asset.getUsage(),
+                asset.getCaption(), asset.getAltText())).toList(), block.steps(), block.videoChapters(),
+            block.transcript(), block.allowSeeking(), block.flow(), block.roleplay(), block.blockId(), true);
+    }
+
     /** Thêm một khối mới vào bài. */
     void addBlock(Long lessonId, LearningRequests.BlockInput input, int sort, String actor) {
         LessonBlock block = new LessonBlock();
@@ -144,14 +274,16 @@ public class LearningDraftTree {
             }
         }
 
-        for (Long id : blocks) {
-            stored.steps().getOrDefault(id, List.of()).forEach(repository::remove);
-            stored.assets().getOrDefault(id, List.of()).forEach(repository::remove);
-            repository.remove(stored.blocks().get(id));
-        }
+        blocks.forEach(id -> removeBlock(id, stored));
         lessons.forEach(id -> repository.remove(stored.lessons().get(id)));
         chapters.forEach(id -> repository.remove(stored.chapters().get(id)));
         return lessons;
+    }
+
+    private void removeBlock(Long id, Stored stored) {
+        stored.steps().getOrDefault(id, List.of()).forEach(repository::remove);
+        stored.assets().getOrDefault(id, List.of()).forEach(repository::remove);
+        repository.remove(stored.blocks().get(id));
     }
 
     private void writeObjectives(Long revisionId, List<String> descriptions, String actor) {
@@ -198,6 +330,11 @@ public class LearningDraftTree {
         if (!lesson.getChapterId().equals(chapterId) || lesson.getSortNo() != sort) {
             repository.placeLesson(lesson, chapterId, sort);
         }
+        writeContent(lesson, input, stored, actor);
+    }
+
+    private boolean writeContent(CourseLesson lesson, LearningRequests.LessonInput input, Stored stored,
+                                 String actor) {
         // Đếm khối trước khi ghi: bài mất một khối (xóa hoặc chuyển đi) cũng là bài vừa sửa.
         long before = stored.blocks().values().stream().filter(block -> block.getLessonId().equals(lesson.getId()))
             .count();
@@ -206,7 +343,9 @@ public class LearningDraftTree {
             fill(lesson, input);
             lesson.markEdited();
             repository.save(lesson, actor);
+            return true;
         }
+        return false;
     }
 
     private static void fill(CourseLesson lesson, LearningRequests.LessonInput input) {
@@ -394,7 +533,8 @@ public class LearningDraftTree {
             ? x.decimalValue().compareTo(y.decimalValue()) : x.equals(y) ? 0 : 1, b);
     }
 
-    private static String cleanLessonHtml(String source) {
+    /** Nội dung chữ chỉ còn những gì bài học được chứa; không còn chữ, ảnh hay bảng thì trả null. */
+    static String cleanLessonHtml(String source) {
         if (source == null || source.isBlank()) {
             return null;
         }

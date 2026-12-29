@@ -26,8 +26,8 @@ import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.security.SecurityContextUtils;
 
 /**
- * Kết nối trợ lý ngoài (ADR 0004): a user who may use Soạn cùng trợ lý creates, lists and revokes the connections
- * through which a Trợ lý ngoài acts for them. The token is made here, shown once and never stored: only its SHA-256
+ * Kết nối trợ lý ngoài (ADR 0004): a user who manages courses creates, lists and revokes the connections through
+ * which a Trợ lý ngoài acts for them. The token is made here, shown once and never stored: only its SHA-256
  * and a display prefix are. With the feature flag off every endpoint answers 404, as if it did not exist.
  */
 @Service

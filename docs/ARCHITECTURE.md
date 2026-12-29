@@ -32,6 +32,7 @@ vn.com.coreacademy
 ├── knowledge                       # Kho tri thức Trợ lý AI: tải lên, worker nền, RAG cục bộ (Ollama + pgvector)
 ├── assistant                       # Trợ lý nhanh: vòng lặp agent có công cụ (Ollama), yêu cầu chờ xác nhận
 ├── chatroom                        # Phòng học 3D/2D: vé WebSocket, hiện diện, hướng nhìn/va chạm và chat trực tiếp
+├── coauthoring                     # Đồng biên soạn: kênh trực tiếp của trình soạn khóa học, chạy được trên nhiều instance
 ├── assessment                      # Quiz Engine P0: câu hỏi, cấu hình đề, lượt thi, chấm và job tự nộp
 ├── scorm                           # Thư viện bài giảng Single SCO 1.2, runtime/điểm/bookmark và player origin riêng
 └── reporting / ...                 # Phạm vi nghiệp vụ chưa triển khai
@@ -62,6 +63,10 @@ Baseline chưa được chạy trên server.
 
 Phòng học 3D/2D ở `/chat-room` dùng cùng phiên đăng nhập với LMS, cấp vé ngắn hạn dùng một lần qua HTTP
 rồi kết nối WebSocket trong cùng backend. Contract và giới hạn một instance tại [CHAT_ROOM.md](api/CHAT_ROOM.md).
+
+Nhiều người soạn cùng một bản nháp qua kênh WebSocket của module `coauthoring`. Khác phòng học, vé và người có mặt nằm
+trong PostgreSQL và các instance báo nhau bằng `NOTIFY`, nên chạy được nhiều instance. Module này đọc quyền qua
+`LearningDraftAccess` của Learning; Learning không gọi ngược lại. Contract tại [COAUTHORING.md](api/COAUTHORING.md).
 
 ```text
 HTTP → controller (request/validation/caller)

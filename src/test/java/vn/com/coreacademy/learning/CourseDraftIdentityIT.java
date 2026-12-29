@@ -2,26 +2,19 @@ package vn.com.coreacademy.learning;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import vn.com.coreacademy.assessment.support.ApiClient;
 import vn.com.coreacademy.assessment.support.AssessmentFixtures;
 import vn.com.coreacademy.assessment.support.AssessmentFixtures.Course;
-import vn.com.coreacademy.assessment.support.AssessmentIntegrationTest;
 import vn.com.coreacademy.security.SecurityConstants;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,151 +24,7 @@ import static vn.com.coreacademy.assessment.support.AssessmentFixtures.INSTRUCTO
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.LEARNER;
 
 /** Lưu bản nháp giữ định danh của chương, bài, khối, nên XP, liên kết Community và "Sửa lần cuối bởi" theo đúng bài. */
-class CourseDraftIdentityIT extends AssessmentIntegrationTest {
-    private static final String DRAFT = "/api/v1/courses/{c}/draft";
-    private static final String REVISION = "/api/v1/courses/{c}/revisions/{r}";
-
-    @Autowired
-    private MockMvc mvc;
-
-    @Autowired
-    private ObjectMapper json;
-
-    @Autowired
-    private JdbcTemplate jdbc;
-
-    private ApiClient api;
-    private AssessmentFixtures fixtures;
-
-    @BeforeAll
-    void setUp() {
-        api = new ApiClient(mvc, json);
-        fixtures = new AssessmentFixtures(api, jdbc);
-    }
-
-    // ---- lưu và đọc cây --------------------------------------------------------------------------
-
-    private JsonNode openDraft(Course course) {
-        return api.ok(INSTRUCTOR, api.post(Map.of(), DRAFT, course.id()));
-    }
-
-    /** Nháp hai chương, ba bài do INSTRUCTOR lưu; bài thứ hai dài 90 giây. */
-    private JsonNode threeLessons() {
-        JsonNode draft = openDraft(fixtures.course());
-        return save(INSTRUCTOR, draft, body -> {
-            ArrayNode chapters = (ArrayNode) body.path("chapters");
-            ArrayNode first = (ArrayNode) chapters.path(0).path("lessons");
-            first.add(lessonLike(first.path(0), "Bài 2", 90));
-            ObjectNode second = chapters.addObject().put("title", "Chương 2");
-            second.putArray("lessons").add(lessonLike(first.path(0), "Bài 3", 300));
-        });
-    }
-
-    private static ObjectNode lessonLike(JsonNode lesson, String title, int seconds) {
-        ObjectNode copy = lesson.deepCopy();
-        copy.remove("lessonId");
-        copy.path("blocks").forEach(block -> ((ObjectNode) block).remove("blockId"));
-        return copy.put("title", title).put("estimatedDurationSeconds", seconds);
-    }
-
-    /** Payload PUT dựng lại từ cây server trả về, như trình soạn của FE. */
-    private ObjectNode body(JsonNode detail) {
-        JsonNode revision = detail.path("revision");
-        ObjectNode body = json.createObjectNode();
-        body.put("expectedVersion", revision.path("rowVersion").asLong());
-        for (String field : List.of("programId", "moduleId", "title", "summary", "level", "defaultRequirement")) {
-            body.set(field, revision.path(field));
-        }
-        ArrayNode objectives = body.putArray("objectives");
-        detail.path("objectives").forEach(row -> objectives.add(row.path("description").asText()));
-        body.put("rewardPoints", detail.path("completionRule").path("rewardPoints").asInt());
-        ArrayNode chapters = body.putArray("chapters");
-        for (JsonNode chapter : detail.path("chapters")) {
-            ObjectNode row = chapters.addObject().put("chapterId", chapter.path("chapter").path("id").asLong())
-                .put("title", chapter.path("chapter").path("title").asText());
-            ArrayNode lessons = row.putArray("lessons");
-            chapter.path("lessons").forEach(lesson -> lessons.add(lessonInput(lesson)));
-        }
-        return body;
-    }
-
-    private ObjectNode lessonInput(JsonNode detail) {
-        JsonNode lesson = detail.path("lesson");
-        ObjectNode input = json.createObjectNode().put("lessonId", lesson.path("id").asLong());
-        for (String field : List.of("title", "lessonType", "estimatedDurationSeconds", "isRequired", "quizId")) {
-            input.set(field, lesson.path(field));
-        }
-        ArrayNode blocks = input.putArray("blocks");
-        for (JsonNode row : detail.path("blocks")) {
-            JsonNode block = row.path("block");
-            ObjectNode item = blocks.addObject().put("blockId", block.path("id").asLong());
-            for (String field : List.of("blockType", "title", "body", "bodyFormat", "completionMode",
-                "completionThreshold", "isRequired", "allowSeeking", "flow", "roleplay", "videoChapters",
-                "transcript")) {
-                item.set(field, block.path(field));
-            }
-            item.putArray("assets");
-            ArrayNode steps = item.putArray("steps");
-            row.path("steps").forEach(step -> steps.addObject().put("title", step.path("title").asText())
-                .set("description", step.path("description")));
-        }
-        return input;
-    }
-
-    private JsonNode save(String user, JsonNode detail, Consumer<ObjectNode> change) {
-        return api.ok(user, put(detail, change));
-    }
-
-    private MockHttpServletRequestBuilder put(JsonNode detail, Consumer<ObjectNode> change) {
-        ObjectNode body = body(detail);
-        change.accept(body);
-        return api.put(body, REVISION, detail.path("course").path("id").asLong(),
-            detail.path("revision").path("id").asLong());
-    }
-
-    private void publish(JsonNode detail) {
-        api.ok(INSTRUCTOR, api.post(Map.of("expectedVersion", detail.path("revision").path("rowVersion").asLong()),
-            REVISION + "/publish", detail.path("course").path("id").asLong(),
-            detail.path("revision").path("id").asLong()));
-    }
-
-    private static JsonNode lesson(JsonNode detail, int chapter, int lesson) {
-        return detail.path("chapters").path(chapter).path("lessons").path(lesson).path("lesson");
-    }
-
-    private static List<Long> ids(JsonNode detail) {
-        List<Long> ids = new ArrayList<>();
-        for (JsonNode chapter : detail.path("chapters")) {
-            ids.add(chapter.path("chapter").path("id").asLong());
-            for (JsonNode lesson : chapter.path("lessons")) {
-                ids.add(lesson.path("lesson").path("id").asLong());
-                lesson.path("blocks").forEach(block -> ids.add(block.path("block").path("id").asLong()));
-            }
-        }
-        return ids;
-    }
-
-    /** Người sửa, lúc sửa và version của mọi chương, bài, khối theo ID. */
-    private Map<String, Object> edits(JsonNode detail) {
-        long revision = detail.path("revision").path("id").asLong();
-        Map<String, Object> result = new LinkedHashMap<>();
-        jdbc.queryForList("""
-            select 'chapter' kind, chapter_id id, updated_by, update_time, row_version
-            from learning_hub.course_chapters where revision_id = ?
-            union all
-            select 'lesson', l.lesson_id, l.updated_by, l.update_time, l.row_version
-            from learning_hub.course_lessons l join learning_hub.course_chapters c using (chapter_id)
-            where c.revision_id = ?
-            union all
-            select 'block', b.block_id, b.updated_by, b.update_time, b.row_version
-            from learning_hub.lesson_blocks b join learning_hub.course_lessons l using (lesson_id)
-            join learning_hub.course_chapters c using (chapter_id) where c.revision_id = ?
-            order by 1, 2
-            """, revision, revision, revision).forEach(row -> result.put(row.get("kind") + ":" + row.get("id"),
-                List.of(row.get("updated_by"), row.get("update_time"), row.get("row_version"))));
-        return result;
-    }
-
+class CourseDraftIdentityIT extends CourseDraftIntegrationTest {
     // ---- điểm XP qua phiên bản -------------------------------------------------------------------
 
     private void complete(long courseId, long revisionId) {
@@ -464,7 +313,21 @@ class CourseDraftIdentityIT extends AssessmentIntegrationTest {
         assertThat(lesson(saved, 0, 1).path("aiState").asText()).isEqualTo("written");
     }
 
-    private String fullName(String user) {
-        return jdbc.queryForObject("select full_name from learning_hub.users where user_id = ?", String.class, user);
+    // ---- lưu bị từ chối --------------------------------------------------------------------------
+
+    @Test
+    void aRefusedSaveChangesNothingAndTheDraftNamesWhoSavedLast() {
+        JsonNode draft = threeLessons();
+        JsonNode theirs = save(ADMIN, draft, body -> ((ObjectNode) body.at("/chapters/0/lessons/0"))
+            .put("title", "Bài của người khác"));
+
+        api.error(INSTRUCTOR, put(draft, body -> body.put("title", "Đến sau")), "LEARNING-CONFLICT");
+
+        JsonNode latest = api.ok(INSTRUCTOR, ApiClient.get("/api/v1/courses/{c}", draft.at("/course/id").asLong()));
+        assertThat(latest.at("/revision/rowVersion")).isEqualTo(theirs.at("/revision/rowVersion"));
+        assertThat(latest.at("/revision/title")).isEqualTo(draft.at("/revision/title"));
+        assertThat(latest.at("/revision/lastSavedBy").asText()).isEqualTo(fullName(ADMIN));
+        assertThat(Instant.parse(latest.at("/revision/updateTime").asText()))
+            .isAfter(Instant.parse(draft.at("/revision/updateTime").asText()));
     }
 }

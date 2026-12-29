@@ -97,6 +97,7 @@ Module Assessment truy cập Learning qua adapter công khai `LearningAssessment
 | 46 | GET `/api/v1/me/competency?courseId` | Năng lực của chính học viên |
 | 47 | GET `/api/v1/me/courses/{courseId}/quizzes` | Đề đã xuất bản của khóa (FINAL_EXAM cuối) kèm lượt còn lại, lý do chặn và `lessonId` của bài quiz |
 | 48 | POST `/api/v1/course-exams` | Lưu khóa học cùng bộ câu hỏi của bài học hoặc đề cuối khóa trong một giao dịch |
+| 49 | PUT `/api/v1/courses/{courseId}/revisions/{revisionId}/exam` | Lưu đề của một bài học hoặc đề cuối khóa của bản nháp, không gửi nội dung khóa |
 
 API 21–28, 30–33, 37–39 yêu cầu quyền quản lý khóa chứa câu hỏi/đề; API 36 cần vai trò giảng viên/quản trị; bulk cần
 quyền trên mọi khóa trong lô. API 29 chỉ dành cho quản trị GLOBAL; API 34–35, 46 chỉ trả dữ liệu của caller. API 40–45
@@ -109,6 +110,13 @@ với `quizId` và `status` theo AND (ví dụ `status=VOIDED&graded=true` trả
 `expectedVersion` là `rowVersion` vừa đọc; lệch trả `ASSESSMENT-CONFLICT`.
 
 ## Quy tắc chính
+
+**Lưu bài kiểm tra của bản nháp.** `PUT /api/v1/courses/{courseId}/revisions/{revisionId}/exam` nhận
+`{lessonId, quizId, expectedQuizVersion, replacedQuizId, quiz, pool}` và trả `BaseResponse<CourseDetail>`.
+`lessonId` có giá trị thì đề `PRACTICE` gắn với bài đó theo ID, kể cả khi bài đã chuyển chỗ; `null` là đề
+`FINAL_EXAM` cuối khóa. `quizId` là đề nháp đang sửa, `null` là tạo đề mới. `replacedQuizId` là đề trang đang thấy
+ở chỗ đó: người khác đã gắn đề khác thì trả `LEARNING-CONFLICT`. Đề, bộ câu hỏi và liên kết nằm trong một giao dịch,
+nên lỗi bất kỳ không để lại đề thừa. Người khác đang lưu bài học không bị từ chối.
 
 **Soạn khóa học kèm bài kiểm tra.** `POST /api/v1/course-exams` nhận JSON và trả
 `BaseResponse<CourseDetail>` giống API chi tiết khóa. Bỏ `lessonTarget` để gắn đề

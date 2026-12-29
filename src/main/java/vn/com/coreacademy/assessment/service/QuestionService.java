@@ -59,7 +59,7 @@ public class QuestionService {
                 learning.requireManagedProgram(programId);
             }
         } else if (courseId != null) {
-            learning.requireManagedCourse(courseId);
+            learning.requireWritableCourse(courseId);
         } else {
             throw BusinessException.validation("programId", "REQUIRED", "Chọn chương trình của ngân hàng câu hỏi.");
         }

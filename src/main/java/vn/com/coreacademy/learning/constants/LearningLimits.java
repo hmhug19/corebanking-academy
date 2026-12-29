@@ -7,8 +7,11 @@ public final class LearningLimits {
     public static final int DASHBOARD_DEADLINES = 5;
     public static final int MAX_LESSONS_PER_COURSE = 500;
     public static final int MAX_BLOCKS_PER_COURSE = 2_000;
+    public static final int MAX_TEXT_BODY_CHARS = 100_000;
+    public static final int MAX_ASSETS_PER_BLOCK = 20;
     public static final int MAX_LEARNERS_PER_ASSIGNMENT = 500;
     public static final int MAX_GROUP_MEMBERS = 500;
+    public static final int MAX_COLLABORATORS_PER_COURSE = 50;
     public static final int MAX_LEADERBOARD_LEARNERS = 5_000;
     public static final int LEADERBOARD_TOP = 10;
     public static final int LEADERBOARD_ABOVE = 2;

@@ -38,7 +38,7 @@ public class AssessmentQuizDirectory implements LearningQuizDirectory {
     private final ObjectProvider<QuizService> quizService;
 
     @Override
-    public void publishDraftLessonQuiz(Long courseId, Long quizId) {
+    public void publishDraftQuiz(Long courseId, Long quizId) {
         quizzes.findById(quizId)
             .filter(quiz -> courseId.equals(quiz.getCourseId()) && !Boolean.TRUE.equals(quiz.getDeleted())
                 && QuizStatus.DRAFT.equals(quiz.getStatus()))

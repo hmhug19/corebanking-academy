@@ -13,10 +13,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.transaction.support.TransactionTemplate;
 import vn.com.coreacademy.assessment.support.ApiClient;
 import vn.com.coreacademy.assessment.support.AssessmentFixtures;
-import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -24,8 +22,8 @@ import static vn.com.coreacademy.assessment.support.ApiClient.get;
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.INSTRUCTOR;
 
 /**
- * {@code propose_step} of the Trợ lý ngoài and its sessions in the drafting flow: the proposal lands where the worker's
- * would, the worker and the chat leave the session alone, "Đề xuất lại" waits for the Trợ lý ngoài again, and what the
+ * {@code propose_step} of the Trợ lý ngoài and its sessions in the drafting flow: the proposal shows on the
+ * page, the chat leaves the session alone, "Đề xuất lại" waits for the Trợ lý ngoài again, and what the
  * author confirmed (their edits included) is what the next step builds on.
  */
 class ExternalProposeIT extends ExternalAssistantIT {
@@ -38,10 +36,6 @@ class ExternalProposeIT extends ExternalAssistantIT {
     private ObjectMapper json;
     @Autowired
     private JdbcTemplate jdbc;
-    @Autowired
-    private CourseDraftingRepository drafting;
-    @Autowired
-    private TransactionTemplate transaction;
 
     private ApiClient api;
     private McpClient mcp;
@@ -111,11 +105,6 @@ class ExternalProposeIT extends ExternalAssistantIT {
         return api.post(body, SESSIONS + "/{id}/steps/{step}/confirm", id, step);
     }
 
-    /** Whether the worker's claim takes a step now; only external sessions exist in these tests. */
-    private boolean workerClaims() {
-        return transaction.execute(status -> drafting.claimNext()).isPresent();
-    }
-
     private int turns(long id) {
         return jdbc.queryForObject("SELECT count(*) FROM learning_hub.assistant_turns WHERE drafting_session_id = ?",
             Integer.class, id);
@@ -168,7 +157,6 @@ class ExternalProposeIT extends ExternalAssistantIT {
     @Test
     void aValidProposalForTheWaitingStepIsStoredAndShowsOnThePage() {
         long id = start();
-        assertThat(workerClaims()).as("the worker never claims an external step").isFalse();
 
         JsonNode answered = propose(id, 1, basics()).data();
         assertThat(answered).isNotNull();
@@ -183,7 +171,6 @@ class ExternalProposeIT extends ExternalAssistantIT {
         assertThat(step.path("proposal").path("title").asText()).isEqualTo("Mở tài khoản thanh toán");
         assertThat(step.path("proposal").path("code").asText()).startsWith("AI-");
         assertThat(step.path("proposal").path("programId").isNull()).isTrue();
-        assertThat(workerClaims()).isFalse();
         assertThat(turns(id)).isZero();
     }
 
@@ -195,8 +182,6 @@ class ExternalProposeIT extends ExternalAssistantIT {
         propose(id, 1, basics());
         assertThat(propose(id, 1, basics()).text()).contains("Step 1").contains("proposed");
 
-        jdbc.update("UPDATE learning_hub.course_drafting_steps SET state = 'failed' WHERE session_id = ?", id);
-        assertThat(propose(id, 1, basics()).text()).contains("failed");
         jdbc.update("UPDATE learning_hub.course_drafting_steps SET state = 'manual' WHERE session_id = ?", id);
         assertThat(propose(id, 1, basics()).text()).contains("manual");
 
@@ -206,7 +191,7 @@ class ExternalProposeIT extends ExternalAssistantIT {
         assertThat(stopped.error()).isTrue();
         assertThat(stopped.text()).contains("session is manual");
 
-        // An in-house session is not reachable here at all.
+        // A session of the former in-house assistant is not reachable here at all.
         jdbc.update("UPDATE learning_hub.course_drafting_sessions SET proposer = 'assistant' WHERE session_id = ?",
             other);
         assertThat(propose(other, 1, basics()).text()).contains("not found");
@@ -258,15 +243,13 @@ class ExternalProposeIT extends ExternalAssistantIT {
         assertThat(confirmed.path("title").asText()).isEqualTo("Tên tác giả sửa");
         assertThat(confirmed.path("code").asText()).isEqualTo(code);
         assertThat(read.path("steps").get(1).path("confirmed").isNull()).isTrue();
-        assertThat(workerClaims()).isFalse();
 
-        // Step 2, asked again from the page: back to waiting for the Trợ lý ngoài, the worker still not involved.
+        // Step 2, asked again from the page: back to waiting for the Trợ lý ngoài.
         assertThat(propose(id, 2, outline()).error()).isFalse();
         assertThat(webSession(id).path("steps").get(1).path("proposal").path("chapters").get(0).path("lessons").get(0)
             .path("sourceSection").asText()).isEqualTo("Phần 1");
         JsonNode again = api.ok(INSTRUCTOR, post(SESSIONS + "/{id}/steps/{step}/propose-again", id, 2));
         assertThat(again.path("steps").get(1).path("state").asText()).isEqualTo("proposing");
-        assertThat(workerClaims()).isFalse();
         assertThat(mcp.ok(token, ExternalAssistantTools.GET_SESSION, Map.of("session_id", id)).data()
             .path("waitingStep").asInt()).isEqualTo(2);
         assertThat(propose(id, 2, outline()).error()).isFalse();

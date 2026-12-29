@@ -36,15 +36,16 @@ public class CourseJobController {
     private final CourseJobService jobs;
 
     /**
-     * Retired: "Soạn cùng trợ lý" (/api/v1/assistant/drafting-sessions) replaced the old job start (ADR 0002). Jobs started
-     * earlier still run to the end, and every read, review, cancel, stop and delete endpoint keeps working.
+     * Retired: courses are drafted with a Trợ lý ngoài now (/api/v1/mcp, ADR 0004). Jobs started earlier
+     * still run to the end, and every read, review, cancel, stop and delete endpoint
+     * keeps working.
      */
     @PostMapping
     @Operation(
         summary = "Đã ngừng: bắt đầu tạo khóa học bằng AI theo cách cũ",
         description = """
             Không còn tạo job mới: mọi yêu cầu nhận HTTP 410 với messageCode ASSISTANT-COURSE_JOBS_RETIRED và không lưu gì.
-            Dùng Soạn cùng trợ lý (POST /api/v1/assistant/drafting-sessions). Job đã bắt đầu trước đó vẫn chạy đến hết,
+            Dùng Trợ lý ngoài (/api/v1/mcp). Job đã bắt đầu trước đó vẫn chạy đến hết,
             và các endpoint đọc, duyệt, hủy, dừng, xóa job vẫn hoạt động.
             """
     )

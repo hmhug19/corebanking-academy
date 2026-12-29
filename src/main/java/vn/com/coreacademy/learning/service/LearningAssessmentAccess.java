@@ -68,9 +68,9 @@ public class LearningAssessmentAccess {
         return repository.revisions(courseId).stream().findFirst().map(CourseRevision::getProgramId).orElse(null);
     }
 
-    /** Giảng viên chỉ quản lý khóa vẫn được đọc bộ câu hỏi chung của đúng chương trình và đơn vị của khóa đó. */
+    /** Người viết khóa được đọc bộ câu hỏi chung của đúng chương trình và đơn vị của khóa đó. */
     public void requireCourseProgramBank(Long courseId, Long programId) {
-        ManagedCourse course = requireManagedCourse(courseId);
+        ManagedCourse course = requireWritableCourse(courseId);
         TrainingProgram program = repository.require(TrainingProgram.class, programId);
         if (!programId.equals(courseProgramId(courseId)) || !program.getOwnerOrgId().equals(course.ownerOrgId())) {
             throw new BusinessException(LearningResponseCode.INVALID_REFERENCE);
@@ -155,6 +155,13 @@ public class LearningAssessmentAccess {
         Actor actor = access.actor();
         Course course = repository.require(Course.class, courseId);
         access.requireManage(actor, course);
+        return new ManagedCourse(course.getId(), course.getCode(), course.getOwnerOrgId());
+    }
+
+    /** Caller được viết bản nháp của khóa, kể cả người cùng soạn: đọc đề, câu hỏi và soạn đề cho một bài. */
+    public ManagedCourse requireWritableCourse(Long courseId) {
+        Course course = repository.require(Course.class, courseId);
+        access.requireWrite(access.actor(), course);
         return new ManagedCourse(course.getId(), course.getCode(), course.getOwnerOrgId());
     }
 

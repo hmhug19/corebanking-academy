@@ -30,6 +30,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import vn.com.coreacademy.coauthoring.constants.EditingLimits;
 import vn.com.coreacademy.identity.security.UserJwtAuthenticationConverter;
 import vn.com.coreacademy.security.ApiSecurityErrorHandler;
 import vn.com.coreacademy.security.MediaBearerTokenResolver;
@@ -90,7 +91,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/register-request").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/password-reset-request").permitAll()
                 // WebSocket dùng vé ngắn hạn, một lần; interceptor từ chối handshake không có vé hợp lệ.
-                .requestMatchers(HttpMethod.GET, "/api/v1/chat-room/socket").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/chat-room/socket", EditingLimits.SOCKET_PATH).permitAll()
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                     "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()

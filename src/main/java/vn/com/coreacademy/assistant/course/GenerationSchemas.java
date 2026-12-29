@@ -28,26 +28,18 @@ public final class GenerationSchemas {
     public static final int MAX_TARGET_LEARNERS = 500;
     static final int MAX_STEPS = 30;
     static final Set<String> DIFFICULTIES = Set.of("EASY", "MEDIUM", "HARD");
-    /** Step 1 of Soạn cùng trợ lý: the basic information of the course. */
-    public static final String DRAFT_BASICS = "draft_basics";
     static final int MAX_DRAFT_SUMMARY = 2000;
     static final int MAX_DRAFT_OBJECTIVES = 10;
     /** The course's level and kind ("Loại khóa học"), as the course stores them. */
     public static final List<String> LEVELS = List.of("basic", "intermediate", "advanced");
     public static final List<String> REQUIREMENTS = List.of("mandatory", "optional");
-    /** Step 2 of Soạn cùng trợ lý: chapters and lesson titles, one line per lesson, no lesson content. */
-    public static final String DRAFT_OUTLINE = "draft_outline";
     /** One line per lesson: what it teaches. */
     public static final int MAX_LESSON_DESCRIPTION = 300;
     static final int MAX_SECTION_KEY = 20;
-    /** Step 3 of Soạn cùng trợ lý: bonus points, a competency and draft final exam questions. */
-    public static final String DRAFT_RULES = "draft_rules";
-    /** About ten questions are asked for; a few more are accepted. */
+    /** The questions a proposal of step 3 may hold. */
     public static final int MAX_DRAFT_QUESTIONS = 15;
     /** The bonus points the model may propose; the course itself accepts more. */
     public static final int MAX_DRAFT_REWARD = 1000;
-    /** Step 4 of Soạn cùng trợ lý: who the course is assigned to, picked from the units the author may assign. */
-    public static final String DRAFT_AUDIENCE = "draft_audience";
     /** The assignment targets the model may propose. */
     public static final int MAX_DRAFT_TARGETS = 10;
     static final int MAX_TARGET_KEY = 20;
@@ -90,31 +82,6 @@ public final class GenerationSchemas {
                 "options", array(object(Map.of("content", string(1000), "correct", MAPPER.createObjectNode()
                     .put("type", "boolean")), "content", "correct"), 2, 6)),
                 "type", "content", "difficulty", "options"), 1, 8)), "questions");
-            case DRAFT_BASICS -> object(Map.of("title", string(MAX_TITLE), "summary", string(MAX_DRAFT_SUMMARY),
-                "objectives", array(string(2000), 1, MAX_DRAFT_OBJECTIVES),
-                "level", enumOf(LEVELS.toArray(String[]::new)),
-                "defaultRequirement", enumOf(REQUIREMENTS.toArray(String[]::new)),
-                "programId", integer(1, Integer.MAX_VALUE), "moduleId", integer(1, Integer.MAX_VALUE),
-                "unsure", array(enumOf(BASICS_FIELDS.toArray(String[]::new)), 0, BASICS_FIELDS.size())),
-                "title", "summary", "objectives", "level", "defaultRequirement", "unsure");
-            case DRAFT_OUTLINE -> object(Map.of("chapters", array(object(Map.of("title", string(MAX_TITLE),
-                "lessons", array(object(Map.of("title", string(MAX_TITLE),
-                    "description", string(MAX_LESSON_DESCRIPTION), "section", string(MAX_SECTION_KEY)),
-                    "title", "description", "section"), 1, MAX_LESSONS_PER_CHAPTER)), "title", "lessons"), 1,
-                MAX_CHAPTERS)), "chapters");
-            case DRAFT_RULES -> object(Map.of("rewardPoints", integer(0, MAX_DRAFT_REWARD),
-                "competencyId", integer(1, Integer.MAX_VALUE),
-                "questions", array(object(Map.of("type", enumOf("SINGLE", "MULTIPLE"),
-                    "content", string(2000), "explanation", string(2000),
-                    "difficulty", enumOf("EASY", "MEDIUM", "HARD"),
-                    "options", array(object(Map.of("content", string(1000), "correct", MAPPER.createObjectNode()
-                        .put("type", "boolean")), "content", "correct"), 2, 6),
-                    "section", string(MAX_SECTION_KEY)),
-                    "type", "content", "difficulty", "options", "section"), 1, MAX_DRAFT_QUESTIONS)),
-                "rewardPoints", "questions");
-            case DRAFT_AUDIENCE -> object(Map.of("targets", array(object(Map.of("key", string(MAX_TARGET_KEY),
-                "includeDescendants", MAPPER.createObjectNode().put("type", "boolean")), "key"), 0,
-                MAX_DRAFT_TARGETS)), "targets");
             default -> throw new IllegalArgumentException("No schema for step " + stepKind);
         };
     }
@@ -287,8 +254,9 @@ public final class GenerationSchemas {
     }
 
     /**
-     * Step 1 of Soạn cùng trợ lý as the model wrote it: title, short description, 1 to 10 objectives, a known level and
-     * kind, optional programme and module ids (checked against the lists later, not here) and the fields it is unsure of.
+     * Step 1 as a Trợ lý ngoài proposes it: title, short description, 1 to 10 objectives, a known level and
+     * kind, optional programme and module ids (checked against the lists later, not here) and the fields it is unsure
+     * of.
      */
     public static List<String> draftBasics(JsonNode node) {
         List<String> problems = new ArrayList<>();
@@ -322,9 +290,9 @@ public final class GenerationSchemas {
     }
 
     /**
-     * Step 2 of Soạn cùng trợ lý as the model wrote it: 1 to 20 chapters of 1 to 10 lessons (60 at most), each lesson a
-     * title, one line saying what it teaches and the key of the source section it comes from (checked against the
-     * summary's sections by the proposer, not here). Lessons carry no content.
+     * Step 2 as a Trợ lý ngoài proposes it: 1 to 20 chapters of 1 to 10 lessons (60 at most), each lesson a
+     * title, one line saying what it teaches and the key of the source section it comes from (not checked
+     * here: the server never has the document). Lessons carry no content.
      */
     public static List<String> draftOutline(JsonNode node) {
         List<String> problems = new ArrayList<>();
@@ -358,9 +326,9 @@ public final class GenerationSchemas {
     }
 
     /**
-     * Step 3 of Soạn cùng trợ lý as the model wrote it: bonus points from 0 to {@value #MAX_DRAFT_REWARD}, an optional
+     * Step 3 as a Trợ lý ngoài proposes it: bonus points from 0 to {@value #MAX_DRAFT_REWARD}, an optional
      * competency id (checked against the list later, not here) and 1 to {@value #MAX_DRAFT_QUESTIONS} questions, each
-     * naming the key of the source section it comes from (checked against the summary by the proposer).
+     * naming the source section it comes from.
      */
     public static List<String> draftRules(JsonNode node) {
         List<String> problems = new ArrayList<>();
@@ -386,8 +354,8 @@ public final class GenerationSchemas {
     }
 
     /**
-     * Step 4 of Soạn cùng trợ lý as the model wrote it: 0 to {@value #MAX_DRAFT_TARGETS} targets, each the key of a
-     * unit from the list it was given (checked against that list by the proposer, not here) and an optional
+     * Step 4 as a Trợ lý ngoài proposes it: 0 to {@value #MAX_DRAFT_TARGETS} targets, each the key of a
+     * unit from the list it was given (checked against that list later, not here) and an optional
      * "include the units below" flag.
      */
     public static List<String> draftAudience(JsonNode node) {

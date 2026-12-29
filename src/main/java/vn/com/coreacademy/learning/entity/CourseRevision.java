@@ -83,4 +83,24 @@ public class CourseRevision extends LearningRecord {
 
     @Column(name = "review_confirmed_at")
     private Instant reviewConfirmedAt;
+
+    /**
+     * Version của riêng cấu trúc: thông tin khóa, mục tiêu, chương, thứ tự bài, điều kiện hoàn thành. Tách khỏi
+     * row_version để người sắp xếp khóa và người viết bài không từ chối nhau.
+     */
+    @Column(name = "structure_version", nullable = false)
+    private long structureVersion;
+
+    /** Cấu trúc vừa đổi: mọi trang đang mở cấu trúc cũ phải xem lại trước khi lưu cấu trúc. */
+    public void markStructureSaved() {
+        structureVersion++;
+    }
+
+    /**
+     * Mọi lần lưu bản nháp đều ghi lúc lưu, kể cả khi các cột của chính bản không đổi (chỉ sửa bài), để người bị từ
+     * chối vì version cũ biết ai vừa lưu và lúc nào. Người lưu do repository.save ghi.
+     */
+    public void markSaved() {
+        touchUpdateTime();
+    }
 }

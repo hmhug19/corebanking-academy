@@ -19,7 +19,7 @@ import static vn.com.coreacademy.assessment.support.AssessmentFixtures.INSTRUCTO
  * Một khóa có một khối Mô phỏng luồng mang Kịch bản, thao tác qua API như trình soạn khóa. Mọi trường thuộc đáp án
  * mang tiền tố {@link #SECRET} để test tìm được chúng trong bất kỳ response nào.
  */
-final class RoleplayFixtures {
+public final class RoleplayFixtures {
     static final String COURSE = "/api/v1/courses/{c}";
     static final String REVISION = "/api/v1/courses/{c}/revisions/{r}";
     static final String SECRET = "DAPAN-";
@@ -93,7 +93,7 @@ final class RoleplayFixtures {
     }
 
     /** Vai Core Banking; hai quyết định ở s3 và s4, mỗi quyết định lựa chọn thứ nhất sai, thứ hai đúng. */
-    static Map<String, Object> roleplay(String key) {
+    public static Map<String, Object> roleplay(String key) {
         return map("version", 1, "key", key, "role", "core", "context", "Khách chuyển 50 triệu.",
             "decisions", list(
                 decision("d1", "s3", option("d1a", "Ghi nợ ngay", "so-cai", false),
@@ -122,7 +122,7 @@ final class RoleplayFixtures {
         return (Map<String, Object>) items(owner, list).get(index);
     }
 
-    static Map<String, Object> block(Map<String, Object> roleplay) {
+    public static Map<String, Object> block(Map<String, Object> roleplay) {
         Map<String, Object> block = map("blockType", "flow", "title", "Chuyển tiền", "body", null, "bodyFormat", null,
             "completionMode", "manual", "completionThreshold", null, "isRequired", true, "assets", list(),
             "steps", list(), "flow", flow());

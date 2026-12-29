@@ -1,11 +1,12 @@
 package vn.com.coreacademy.assistant;
 
-import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -13,73 +14,57 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import vn.com.coreacademy.assessment.support.ApiClient;
 import vn.com.coreacademy.assessment.support.AssessmentFixtures;
 import vn.com.coreacademy.assessment.support.AssessmentIntegrationTest;
-import vn.com.coreacademy.assistant.course.CourseJobService;
-import vn.com.coreacademy.assistant.course.GenerationStepRunner.GenerationException;
-import vn.com.coreacademy.assistant.course.SourceSummariser;
-import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository;
-import vn.com.coreacademy.assistant.drafting.CourseDraftingRepository.DraftingStepRow;
-import vn.com.coreacademy.assistant.drafting.CourseDraftingWorker;
+import vn.com.coreacademy.assistant.drafting.CourseDraftingService;
 import vn.com.coreacademy.assistant.drafting.DraftingPublishCheck;
 import vn.com.coreacademy.assistant.drafting.DraftingTargets;
-import vn.com.coreacademy.assistant.drafting.UnusedSourceCleanup;
-import vn.com.coreacademy.assistant.drafting.DraftingStepProposer;
-import vn.com.coreacademy.assistant.drafting.DraftingStepProposer.Proposal;
-import vn.com.coreacademy.common.exception.BusinessException;
-import vn.com.coreacademy.knowledge.ai.OllamaClient;
+import vn.com.coreacademy.assistant.drafting.ExternalDrafting;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static vn.com.coreacademy.assessment.support.ApiClient.get;
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.ADMIN;
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.INSTRUCTOR;
 import static vn.com.coreacademy.assessment.support.AssessmentFixtures.LEARNER;
-import static vn.com.coreacademy.assessment.support.AssessmentFixtures.REPORT_VIEWER;
 
-/** Starting a drafting session, its step 1 proposal and its failure; the model work is a stub here. */
+/**
+ * The author's side of a session a Trợ lý ngoài drives: confirming each step, asking again and stopping. Proposals go
+ * through {@link ExternalDrafting}; the MCP endpoint itself is covered by the tests of {@code external}.
+ */
 class CourseDraftingIT extends AssessmentIntegrationTest {
     private static final String SESSIONS = "/api/v1/assistant/drafting-sessions";
     private static final String OUTLINE = """
         {"chapters":[{"title":"Chuẩn bị","lessons":[
-          {"title":"Điều kiện mở tài khoản","description":"Ai được mở tài khoản.","sourceSection":"Điều kiện"},
-          {"title":"Hồ sơ","description":"Giấy tờ khách hàng nộp.","sourceSection":"Hồ sơ và giấy tờ"}]}]}
+          {"title":"Điều kiện mở tài khoản","description":"Ai được mở tài khoản.","section":"Điều kiện"},
+          {"title":"Hồ sơ","description":"Giấy tờ khách hàng nộp.","section":"Hồ sơ và giấy tờ"}]}]}
+        """;
+    private static final String BASICS = """
+        {"title":"Mở tài khoản","summary":"Quy trình.","objectives":["Thực hiện được"],"level":"basic",
+         "defaultRequirement":"mandatory","unsure":["programId","moduleId"]}
         """;
     private static final String RULES = """
         {"rewardPoints":30,"competencyId":null,"questions":[
           {"type":"SINGLE","content":"Ai được mở tài khoản?","explanation":"Theo điều kiện.","difficulty":"EASY",
            "options":[{"content":"Cá nhân đủ 15 tuổi","correct":true},{"content":"Ai cũng được","correct":false}],
-           "sourceSection":"Điều kiện"},
-          {"type":"SINGLE","content":"Giấy tờ nào bắt buộc?","explanation":null,"difficulty":"MEDIUM",
+           "section":"Điều kiện"},
+          {"type":"SINGLE","content":"Giấy tờ nào bắt buộc?","difficulty":"MEDIUM",
            "options":[{"content":"Căn cước","correct":true},{"content":"Sổ đỏ","correct":false}],
-           "sourceSection":"Hồ sơ và giấy tờ"},
-          {"type":"MULTIPLE","content":"Hồ sơ gồm?","explanation":null,"difficulty":"HARD",
+           "section":"Hồ sơ và giấy tờ"},
+          {"type":"MULTIPLE","content":"Hồ sơ gồm?","difficulty":"HARD",
            "options":[{"content":"Giấy đề nghị","correct":true},{"content":"Căn cước","correct":true},
                       {"content":"Sổ hộ khẩu","correct":false}],
-           "sourceSection":"Hồ sơ và giấy tờ"}]}
+           "section":"Hồ sơ và giấy tờ"}]}
         """;
-
-    private static final String AUDIENCE = """
-        {"targets":[{"targetType":"org","orgId":%d,"includeDescendants":false,"label":"Đơn vị"}],
-         "publishBlockers":["1 bài chưa có nội dung"]}
-        """;
-
-    @MockitoBean
-    private OllamaClient ollama;
-    @MockitoBean
-    private DraftingStepProposer proposer;
 
     @Autowired
     private MockMvc mvc;
@@ -88,93 +73,86 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     @Autowired
     private JdbcTemplate jdbc;
     @Autowired
-    private CourseDraftingWorker worker;
+    private CourseDraftingService sessions;
+    @Autowired
+    private ExternalDrafting external;
     @Autowired
     private DraftingPublishCheck publishCheck;
     @Autowired
     private DraftingTargets targets;
-    @Autowired
-    private CourseJobService oldJobs;
-    @Autowired
-    private CourseDraftingRepository drafting;
-    @Autowired
-    private UnusedSourceCleanup unusedSources;
 
     private ApiClient api;
-    private OldCourseJobs old;
     private long ownOrg;
-    private long programme;
     private long competency;
     private long ownProgramme;
 
     @BeforeAll
     void setUp() {
         api = new ApiClient(mvc, json);
-        old = new OldCourseJobs(oldJobs, json);
         AssessmentFixtures fixtures = new AssessmentFixtures(api, jdbc);
         long fixtureRevision = fixtures.course().revisionId();
         ownProgramme = jdbc.queryForObject("SELECT program_id FROM learning_hub.course_revisions WHERE revision_id = ?",
             Long.class, fixtureRevision);
         competency = fixtures.competency();
         ownOrg = fixtures.orgId();
-        programme = jdbc.queryForObject("SELECT min(program_id) FROM learning_hub.training_programs", Long.class);
     }
 
     @BeforeEach
-    void freshQueue() {
-        when(ollama.isAvailable()).thenReturn(true);
-        when(proposer.propose(any(), any())).thenAnswer(this::fixtureProposal);
-        clear();
-    }
-
-    /** What the stub proposes for each step. Stubbing again calls the earlier answer once, with no arguments. */
-    private Proposal fixtureProposal(InvocationOnMock invocation) throws Exception {
-        DraftingStepRow step = invocation.getArgument(1);
-        if (step == null) {
-            return null;
-        }
-        if (step.stepNo() == 2) {
-            return new Proposal(json.readTree(OUTLINE), List.of("Đã đề xuất 1 chương, 2 bài."), null);
-        }
-        if (step.stepNo() == 3) {
-            return new Proposal(json.readTree(RULES), List.of("Đã đề xuất 3 câu hỏi nháp."), null);
-        }
-        if (step.stepNo() == 4) {
-            return new Proposal(json.readTree(AUDIENCE.formatted(ownOrg)), List.of("Đề xuất giao cho: Đơn vị."),
-                null);
-        }
-        return new Proposal(json.readTree("""
-            {"title":"Mở tài khoản","summary":"Quy trình.","objectives":["Thực hiện được"],"level":"basic",
-             "defaultRequirement":"mandatory","programId":null,"moduleId":null,"code":"AI-TESTCODE",
-             "unsure":["programId","moduleId"]}
-            """), List.of("Chưa chọn được chương trình đào tạo phù hợp; hãy chọn trong danh sách."),
-            json.readTree("{\"sections\":[{\"key\":\"s1\",\"title\":\"Mở\",\"summary\":\"Hồ sơ.\"}]}"));
-    }
-
     @AfterAll
     void clear() {
-        // Sessions and jobs share the daily allowance: none is left behind for other classes.
         // Steps have no foreign key to their session (guideline §13.2): they go with it here.
         jdbc.update("DELETE FROM learning_hub.course_drafting_steps");
         jdbc.update("DELETE FROM learning_hub.course_drafting_sessions");
-        jdbc.update("DELETE FROM learning_hub.course_drafting_reproposals");
-        jdbc.update("DELETE FROM learning_hub.course_generation_jobs");
-        // Course sources no session uses count against the upload cap: none is left behind either.
-        jdbc.update("DELETE FROM learning_hub.knowledge_document_chunks WHERE document_id IN "
-            + "(SELECT document_id FROM learning_hub.knowledge_documents WHERE scope = 'course_source')");
-        jdbc.update("DELETE FROM learning_hub.knowledge_documents WHERE scope = 'course_source'");
     }
 
-    private MockMultipartHttpServletRequestBuilder start(Map<String, Object> fields) {
+    /** Runs as the signed-in user, as the MCP endpoint does with the connection's user. */
+    private static <T> T as(String userId, Supplier<T> work) {
+        Jwt jwt = Jwt.withTokenValue("it").header("alg", "none").subject(userId).build();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, List.of()));
         try {
-            MockMultipartHttpServletRequestBuilder request = multipart(SESSIONS)
-                .file(new MockMultipartFile("file", "quy-trinh.md", "text/markdown",
-                    "# Quy trình\n\nNội dung.\n".getBytes(StandardCharsets.UTF_8)));
-            if (fields != null) {
-                request.file(new MockMultipartFile("fields", "", "application/json", json.writeValueAsBytes(fields)));
-            }
-            return request;
-        } catch (Exception exception) {
+            return work.get();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private long start(String userId) {
+        return as(userId, () -> sessions.startExternal("quy-trinh.md", 3)).id();
+    }
+
+    private long start() {
+        return start(INSTRUCTOR);
+    }
+
+    /** The Trợ lý ngoài proposes the oldest waiting step; false when no step waits. */
+    private boolean proposeNext() {
+        List<Map<String, Object>> waiting = jdbc.queryForList("""
+            SELECT s.session_id, s.owner_user_id, p.step_no
+              FROM learning_hub.course_drafting_sessions s
+              JOIN learning_hub.course_drafting_steps p ON p.session_id = s.session_id
+             WHERE s.status = 'active' AND p.state = 'proposing' ORDER BY p.step_id LIMIT 1
+            """);
+        if (waiting.isEmpty()) {
+            return false;
+        }
+        Map<String, Object> step = waiting.get(0);
+        int number = ((Number) step.get("step_no")).intValue();
+        String proposal = switch (number) {
+            case 1 -> BASICS;
+            case 2 -> OUTLINE;
+            case 3 -> RULES;
+            default -> "{\"targets\":[{\"key\":\"o" + ownOrg + "\"}]}";
+        };
+        as((String) step.get("owner_user_id"), () -> external.propose(((Number) step.get("session_id")).longValue(),
+            number, tree(proposal)));
+
+        return true;
+    }
+
+    private JsonNode tree(String text) {
+        try {
+            return json.readTree(text);
+        } catch (JsonProcessingException exception) {
             throw new IllegalStateException(exception);
         }
     }
@@ -184,131 +162,15 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     }
 
     @Test
-    void learnersAndReportViewersAreRefusedAndNothingIsStored() {
-        int documentsBefore = documents();
-
-        api.http(LEARNER, start(null), 403, "CORE-ACCESS_DENIED");
-        api.http(REPORT_VIEWER, start(null), 403, "CORE-ACCESS_DENIED");
-
-        assertThat(sessions()).isZero();
-        assertThat(documents()).isEqualTo(documentsBefore);
-    }
-
-    @Test
     void anInstructorWithoutTheAssistantFunctionIsRefused() {
-        long created = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
+        long created = start();
         // A temporary password empties the user's rights, AI_ASSISTANT included.
         jdbc.update("UPDATE learning_hub.users SET must_change_password = true WHERE user_id = ?", INSTRUCTOR);
         try {
-            api.http(INSTRUCTOR, start(null), 403, "CORE-ACCESS_DENIED");
             api.http(INSTRUCTOR, session(created), 403, "CORE-ACCESS_DENIED");
         } finally {
             jdbc.update("UPDATE learning_hub.users SET must_change_password = false WHERE user_id = ?", INSTRUCTOR);
         }
-        assertThat(sessions()).isEqualTo(1);
-    }
-
-    @Test
-    void startQueuesStepOneForTheInstructorsOwnUnitWithAPrivateSourceDocument() {
-        JsonNode started = api.ok(INSTRUCTOR, start(Map.of("title", "Mở tài khoản", "level", "basic")));
-        long id = started.path("id").asLong();
-        long documentId = started.path("source").path("documentId").asLong();
-
-        assertThat(started.path("status").asText()).isEqualTo("active");
-        assertThat(started.path("currentStep").asInt()).isEqualTo(1);
-        assertThat(started.path("courseId").isNull()).isTrue();
-        assertThat(started.path("source").path("fileName").asText()).isEqualTo("quy-trinh.md");
-        assertThat(started.path("steps")).hasSize(1);
-        assertThat(started.path("steps").get(0).path("step").asInt()).isEqualTo(1);
-        assertThat(started.path("steps").get(0).path("state").asText()).isEqualTo("proposing");
-        assertThat(jdbc.queryForMap("SELECT owner_org_id, hints::text AS hints "
-            + "FROM learning_hub.course_drafting_sessions WHERE session_id = ?", id)).containsEntry("owner_org_id", ownOrg)
-            .hasEntrySatisfying("hints", hints -> assertThat(hints.toString()).contains("Mở tài khoản"));
-
-        assertThat(jdbc.queryForMap("SELECT scope, uploaded_by FROM learning_hub.knowledge_documents "
-            + "WHERE document_id = ?", documentId)).containsEntry("scope", "course_source")
-            .containsEntry("uploaded_by", INSTRUCTOR);
-        api.error(ADMIN, get("/api/v1/knowledge/documents/{id}", documentId), "CORE-RESOURCE_NOT_FOUND");
-        api.error(ADMIN, session(id), "CORE-RESOURCE_NOT_FOUND");
-        api.error(INSTRUCTOR, session(id + 1000), "CORE-RESOURCE_NOT_FOUND");
-    }
-
-    @Test
-    void theWorkerProposesStepOneAndTheViewCarriesTheProposalAndItsNotes() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-
-        assertThat(worker.runOnce()).isTrue();
-        assertThat(worker.runOnce()).isFalse();
-
-        JsonNode view = api.ok(INSTRUCTOR, session(id));
-        JsonNode step = view.path("steps").get(0);
-        assertThat(view.path("status").asText()).isEqualTo("active");
-        assertThat(step.path("state").asText()).isEqualTo("proposed");
-        assertThat(step.path("proposal").path("code").asText()).isEqualTo("AI-TESTCODE");
-        assertThat(step.path("proposal").path("programId").isNull()).isTrue();
-        assertThat(step.path("notes").get(0).asText()).startsWith("Chưa chọn được chương trình");
-        assertThat(jdbc.queryForObject("SELECT source_summary->'sections'->0->>'key' "
-            + "FROM learning_hub.course_drafting_sessions WHERE session_id = ?", String.class, id)).isEqualTo("s1");
-    }
-
-    @Test
-    void anUnreadableOrThinDocumentEndsTheSessionAsFailedWithAMessage() {
-        when(proposer.propose(any(), any())).thenThrow(new GenerationException(SourceSummariser.TOO_THIN));
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-
-        worker.runOnce();
-
-        JsonNode view = api.ok(INSTRUCTOR, session(id));
-        assertThat(view.path("status").asText()).isEqualTo("failed");
-        assertThat(view.path("error").asText()).isEqualTo(SourceSummariser.TOO_THIN);
-        assertThat(view.path("steps").get(0).path("state").asText()).isEqualTo("failed");
-        assertThat(view.path("steps").get(0).path("error").asText()).isEqualTo(SourceSummariser.TOO_THIN);
-        assertThat(worker.runOnce()).isFalse();
-    }
-
-    @Test
-    void sessionsAndOldJobsShareTheDailyAllowance() {
-        Map<String, Object> inputs = Map.of("targetLearners", "Giao dịch viên", "level", "BEGINNER", "chapters", 3,
-            "programmeId", programme, "competencyId", competency);
-        // an old job started before its start was retired still counts
-        old.start(INSTRUCTOR, "a.md", "# A\n\nB.\n", inputs);
-        api.ok(INSTRUCTOR, start(null));
-        api.ok(INSTRUCTOR, start(null));
-        int documentsBefore = documents();
-
-        JsonNode refused = api.error(INSTRUCTOR, start(null), "ASSISTANT-JOB_RATE_LIMITED");
-
-        assertThat(refused.path("errors").get(0).path("message").asText()).contains("thử lại sau");
-        assertThat(sessions()).isEqualTo(2);
-        assertThat(documents()).isEqualTo(documentsBefore);
-        RuntimeException oldRefused = old.refusal(INSTRUCTOR, inputs);
-        assertThat(oldRefused).isInstanceOf(BusinessException.class);
-        assertThat(((BusinessException) oldRefused).getResponseCode().getCode())
-            .isEqualTo("ASSISTANT-JOB_RATE_LIMITED");
-        // other people have their own allowance
-        api.ok(ADMIN, start(Map.of("ownerOrgId", ownOrg)));
-    }
-
-    @Test
-    void anAdminDraftsForAUnitInTheirScopeAndAnInstructorCannotChooseAnother() {
-        assertThat(api.ok(ADMIN, start(Map.of("ownerOrgId", ownOrg))).path("id").asLong()).isPositive();
-        api.http(INSTRUCTOR, start(Map.of("ownerOrgId", ownOrg + 100_000)), 403, "CORE-ACCESS_DENIED");
-    }
-
-    @Test
-    void invalidFieldsOrAnotherUsersConversationAreRefusedBeforeAnythingIsStored() {
-        int documentsBefore = documents();
-        api.error(INSTRUCTOR, start(Map.of("level", "BEGINNER")), "CORE-VALIDATION_FAILED");
-        api.error(INSTRUCTOR, start(Map.of("title", "x".repeat(256))), "CORE-VALIDATION_FAILED");
-        long foreign = jdbc.queryForObject("""
-            INSERT INTO learning_hub.assistant_conversations (owner_id, title) VALUES (?, 'Của người khác')
-            RETURNING conversation_id
-            """, Long.class, LEARNER);
-        api.error(INSTRUCTOR, start(null).param("conversationId", String.valueOf(foreign)), "CORE-VALIDATION_FAILED");
-
-        assertThat(sessions()).isZero();
-        assertThat(documents()).isEqualTo(documentsBefore);
-        jdbc.update("DELETE FROM learning_hub.assistant_conversations WHERE conversation_id = ?", foreign);
     }
 
     // ---- confirming step 1 (ticket 04) -------------------------------------------------------------------------------
@@ -336,7 +198,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
             .containsEntry("title", "Mở tài khoản").containsEntry("summary", "Quy trình.")
             .containsEntry("ai_generated", false);
 
-        // a second press (or the chat card after the page) creates nothing new
+        // a second press creates nothing new
         JsonNode again = api.ok(INSTRUCTOR, confirm(id, 1, body));
         assertThat(again.path("courseId").asLong()).isEqualTo(courseId);
         assertThat(again.path("currentStep").asInt()).isEqualTo(2);
@@ -403,44 +265,15 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         assertThat(courses("AI-OWNER001")).isZero();
         assertThat(api.ok(INSTRUCTOR, session(id)).path("courseId").isNull()).isTrue();
         // an admin, who may manage other units, is held to the session's unit as well
-        long adminSession = api.ok(ADMIN, start(Map.of("ownerOrgId", ownOrg))).path("id").asLong();
-        worker.runOnce();
+        long adminSession = start(ADMIN);
+        proposeNext();
         api.error(ADMIN, confirm(adminSession, 1, body), "CORE-VALIDATION_FAILED");
         assertThat(courses("AI-OWNER001")).isZero();
     }
 
     @Test
-    void aTakenCodeIsToldInTheSessionsConversationWithTheNewCode() {
-        long conversation = jdbc.queryForObject("""
-            INSERT INTO learning_hub.assistant_conversations (owner_id, title) VALUES (?, 'Soạn khóa học')
-            RETURNING conversation_id
-            """, Long.class, INSTRUCTOR);
-        try {
-            long id = api.ok(INSTRUCTOR, start(null).param("conversationId", String.valueOf(conversation)))
-                .path("id").asLong();
-            worker.runOnce();
-            String taken = jdbc.queryForObject("SELECT min(code) FROM learning_hub.courses", String.class);
-
-            api.error(INSTRUCTOR, confirm(id, 1, basics(taken)), "LEARNING-DUPLICATE");
-
-            String proposed = api.ok(INSTRUCTOR, session(id)).path("steps").get(0).path("proposal").path("code")
-                .asText();
-            List<Map<String, Object>> told = jdbc.queryForList("""
-                SELECT answer, drafting_step FROM learning_hub.assistant_turns
-                 WHERE conversation_id = ? AND drafting_session_id = ? ORDER BY turn_id
-                """, conversation, id);
-            assertThat(told).hasSize(2);
-            assertThat(((Number) told.get(1).get("drafting_step")).intValue()).isEqualTo(1);
-            assertThat(told.get(1).get("answer").toString()).contains(taken).contains(proposed);
-        } finally {
-            jdbc.update("DELETE FROM learning_hub.assistant_turns WHERE conversation_id = ?", conversation);
-            jdbc.update("DELETE FROM learning_hub.assistant_conversations WHERE conversation_id = ?", conversation);
-        }
-    }
-
-    @Test
     void aTakenCodeOnAStepFilledByHandStillGetsANewCode() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
+        long id = start();
         api.ok(INSTRUCTOR, stop(id));
         String taken = jdbc.queryForObject("SELECT min(code) FROM learning_hub.courses", String.class);
 
@@ -456,13 +289,13 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
 
     @Test
     void aStepIsConfirmedOnlyWhenItIsTheCurrentOneAndHasBeenProposed() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
+        long id = start();
 
         JsonNode early = api.error(INSTRUCTOR, confirm(id, 1, basics("AI-EARLY001")), "CORE-VALIDATION_FAILED");
         assertThat(early.path("errors").get(0).path("field").asText()).isEqualTo("step");
         assertThat(early.path("errors").get(0).path("code").asText()).isEqualTo("INVALID_STATE");
 
-        worker.runOnce();
+        proposeNext();
         api.error(INSTRUCTOR, confirm(id, 2, Map.of()), "CORE-VALIDATION_FAILED");
         api.error(INSTRUCTOR, confirm(id, 5, basics("AI-EARLY002")), "CORE-VALIDATION_FAILED");
         assertThat(courses("AI-EARLY001") + courses("AI-EARLY002")).isZero();
@@ -491,7 +324,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         long id = proposedSession();
         JsonNode created = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-OUTLINE1")));
         long revisionId = created.path("revisionId").asLong();
-        assertThat(worker.runOnce()).isTrue();
+        assertThat(proposeNext()).isTrue();
         JsonNode proposed = api.ok(INSTRUCTOR, session(id)).path("steps").get(1);
         assertThat(proposed.path("state").asText()).isEqualTo("proposed");
         assertThat(proposed.path("proposal").path("chapters").get(0).path("lessons").get(1).path("sourceSection")
@@ -542,7 +375,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     void lessonContentTheAuthorAlreadyWroteIsSavedWithTheOutline() {
         long id = proposedSession();
         long revisionId = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-OUTLINE2"))).path("revisionId").asLong();
-        worker.runOnce();
+        proposeNext();
         Map<String, Object> block = new HashMap<>();
         block.put("blockType", "text");
         block.put("title", "Giới thiệu");
@@ -566,13 +399,73 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
             """, Integer.class, revisionId)).isEqualTo(1);
     }
 
+    /** Phần cấu trúc của {@code draft}: trang từ bản này chỉ gửi vậy khi chốt bước, không gửi nội dung bài. */
+    private Map<String, Object> structureOf(long courseId, Map<String, Object> draft) {
+        JsonNode detail = api.ok(INSTRUCTOR, ApiClient.get("/api/v1/courses/{c}", courseId));
+        Map<String, Object> structure = new HashMap<>(draft);
+        structure.remove("expectedVersion");
+        structure.put("expectedStructureVersion", detail.at("/revision/structureVersion").asLong());
+        List<Map<String, Object>> chapters = new ArrayList<>();
+        for (JsonNode chapter : detail.path("chapters")) {
+            List<Map<String, Object>> lessons = new ArrayList<>();
+            chapter.path("lessons").forEach(row -> lessons.add(Map.of("lessonId",
+                row.at("/lesson/id").asLong())));
+            chapters.add(Map.of("chapterId", chapter.at("/chapter/id").asLong(), "title",
+                chapter.at("/chapter/title").asText(), "lessons", lessons));
+        }
+        if (!chapters.isEmpty()) {
+            structure.put("chapters", chapters);
+        }
+        return structure;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void confirmingTheStepsWithTheStructureLeavesAColleaguesLessonAlone() {
+        long id = proposedSession();
+        JsonNode created = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-CO-0001")));
+        long courseId = created.path("courseId").asLong();
+        long revisionId = created.path("revisionId").asLong();
+        proposeNext();
+        Map<String, Object> outline = structureOf(courseId, (Map<String, Object>) outlineBody(revisionId,
+            Map.of("title", "Điều kiện mở tài khoản", "lessonType", "content")).get("draft"));
+
+        api.ok(INSTRUCTOR, confirm(id, 2, Map.of("structure", outline)));
+        assertThat(proposeNext()).isTrue();
+        JsonNode detail = api.ok(INSTRUCTOR, ApiClient.get("/api/v1/courses/{c}", courseId));
+        JsonNode lesson = detail.at("/chapters/0/lessons/0/lesson");
+        Map<String, Object> block = new HashMap<>(Map.of("blockType", "text", "title", "Mở đầu", "body",
+            "Đồng nghiệp viết", "bodyFormat", "markdown", "completionMode", "manual", "isRequired", true, "assets",
+            List.of(), "steps", List.of()));
+        Map<String, Object> theirs = lesson("Điều kiện mở tài khoản", List.of(block));
+        api.ok(ADMIN, api.put(Map.of("expectedVersion", lesson.path("rowVersion").asLong(), "lesson", theirs),
+            "/api/v1/courses/{c}/revisions/{r}/lessons/{l}", courseId, revisionId, lesson.path("id").asLong()));
+
+        Map<String, Object> rules = rulesBody(revisionId, 45, competency, List.of());
+        rules.put("structure", structureOf(courseId, (Map<String, Object>) rules.remove("draft")));
+        // Người khác đổi cấu trúc trước khi chốt: bị từ chối, đề xuất còn nguyên.
+        Map<String, Object> stale = new HashMap<>(rules);
+        Map<String, Object> old = new HashMap<>((Map<String, Object>) rules.get("structure"));
+        old.put("expectedStructureVersion", (long) old.get("expectedStructureVersion") - 1);
+        stale.put("structure", old);
+        api.error(INSTRUCTOR, confirm(id, 3, stale), "LEARNING-CONFLICT");
+        assertThat(api.ok(INSTRUCTOR, session(id)).at("/steps/2/state").asText()).isEqualTo("proposed");
+
+        api.ok(INSTRUCTOR, confirm(id, 3, rules));
+
+        JsonNode after = api.ok(INSTRUCTOR, ApiClient.get("/api/v1/courses/{c}", courseId));
+        assertThat(after.at("/chapters/0/lessons/0/blocks/0/block/body").asText()).isEqualTo("Đồng nghiệp viết");
+        assertThat(after.at("/completionRule/rewardPoints").asInt()).isEqualTo(45);
+        api.error(ADMIN, confirm(id, 4, Map.of()), "CORE-RESOURCE_NOT_FOUND");
+    }
+
     @Test
     void anOutlineProposalMarksTheDraftAsAiMadeBeforeAnyConfirm() {
         long id = proposedSession();
         long revisionId = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-AIMARK01"))).path("revisionId").asLong();
         assertThat(aiGenerated(revisionId)).isFalse();
 
-        worker.runOnce();
+        proposeNext();
 
         // "Lưu nháp" and publishing on the page, without "Đã chốt", must still ask for the review
         assertThat(aiGenerated(revisionId)).isTrue();
@@ -582,7 +475,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     void confirmingStepTwoMarksTheDraftOnlyWhenAProposedLessonIsKept() {
         long id = proposedSession();
         long revisionId = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-AIMARK02"))).path("revisionId").asLong();
-        worker.runOnce();
+        proposeNext();
         // as if the proposal had not marked it: only the confirm decides here
         jdbc.update("UPDATE learning_hub.course_revisions SET ai_generated = false WHERE revision_id = ?", revisionId);
 
@@ -590,13 +483,13 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         api.ok(INSTRUCTOR, confirm(id, 2, outlineBody(revisionId)));
 
         assertThat(aiGenerated(revisionId)).isFalse();
-        // step 3 of this session would be the worker's next step: stopped, so the next session's step 1 is
+        // step 3 of this session would be the next step proposed: stopped, so the next session's step 1 is
         api.ok(INSTRUCTOR, stop(id));
 
         long other = proposedSession();
         long otherRevision = api.ok(INSTRUCTOR, confirm(other, 1, basics("AI-AIMARK03"))).path("revisionId")
             .asLong();
-        worker.runOnce();
+        proposeNext();
         jdbc.update("UPDATE learning_hub.course_revisions SET ai_generated = false WHERE revision_id = ?",
             otherRevision);
 
@@ -612,7 +505,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
 
         // still being proposed
         api.error(INSTRUCTOR, confirm(id, 2, outlineBody(revisionId)), "CORE-VALIDATION_FAILED");
-        worker.runOnce();
+        proposeNext();
         api.error(INSTRUCTOR, confirm(id, 2, Map.of()), "CORE-VALIDATION_FAILED");
         api.error(ADMIN, confirm(id, 2, outlineBody(revisionId)), "CORE-RESOURCE_NOT_FOUND");
         api.error(INSTRUCTOR, confirm(id, 3, outlineBody(revisionId)), "CORE-VALIDATION_FAILED");
@@ -628,9 +521,9 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         JsonNode created = api.ok(INSTRUCTOR, confirm(id, 1, basics(code)));
         long courseId = created.path("courseId").asLong();
         long revisionId = created.path("revisionId").asLong();
-        worker.runOnce();
+        proposeNext();
         api.ok(INSTRUCTOR, confirm(id, 2, outlineBody(revisionId, lesson("Điều kiện mở tài khoản", List.of()))));
-        assertThat(worker.runOnce()).isTrue();
+        assertThat(proposeNext()).isTrue();
         return new long[] {id, courseId, revisionId};
     }
 
@@ -744,7 +637,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         List<JsonNode> kept = List.of(api.ok(INSTRUCTOR, session(ids[0])).path("steps").get(2).path("proposal")
             .path("questions").get(0));
         api.ok(INSTRUCTOR, confirm(ids[0], 3, rulesBody(ids[2], 20, competency, kept)));
-        assertThat(worker.runOnce()).isTrue();
+        assertThat(proposeNext()).isTrue();
         return ids;
     }
 
@@ -754,7 +647,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         JsonNode proposed = api.ok(INSTRUCTOR, session(ids[0])).path("steps").get(3);
         assertThat(proposed.path("state").asText()).isEqualTo("proposed");
         assertThat(proposed.path("proposal").path("targets").get(0).path("orgId").asLong()).isEqualTo(ownOrg);
-        assertThat(proposed.path("proposal").path("publishBlockers")).hasSize(1);
+        assertThat(proposed.path("proposal").path("publishBlockers")).hasSize(2);
         Map<String, Object> before = courseState(ids[1], ids[2]);
 
         JsonNode confirmed = api.ok(INSTRUCTOR, confirm(ids[0], 4, Map.of()));
@@ -768,7 +661,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
             .containsEntry("published_revision_id", null).containsEntry("state", "draft");
         // the flow is over: nothing more to confirm or propose
         api.error(INSTRUCTOR, confirm(ids[0], 4, Map.of()), "CORE-VALIDATION_FAILED");
-        assertThat(worker.runOnce()).isFalse();
+        assertThat(proposeNext()).isFalse();
     }
 
     @Test
@@ -777,7 +670,7 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         api.ok(INSTRUCTOR, confirm(ids[0], 3, rulesBody(ids[2], 20, null, List.of())));
 
         api.error(INSTRUCTOR, confirm(ids[0], 4, Map.of()), "CORE-VALIDATION_FAILED");
-        worker.runOnce();
+        proposeNext();
         api.error(ADMIN, confirm(ids[0], 4, Map.of()), "CORE-RESOURCE_NOT_FOUND");
         api.http(LEARNER, confirm(ids[0], 4, Map.of()), 403, "CORE-ACCESS_DENIED");
         assertThat(api.ok(INSTRUCTOR, session(ids[0])).path("status").asText()).isEqualTo("active");
@@ -818,13 +711,13 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         assertThat(targets.assignable(LEARNER, ownOrg, 100)).isEmpty();
     }
 
-    // ---- propose again, stop, fill by hand (ticket 08) ---------------------------------------------------------------
+    // ---- propose again and stop (ticket 08) ---------------------------------------------------------------
 
     @Test
     void proposingAgainRequeuesOnlyThatStepAndLeavesTheOtherStepsAndTheDraftAlone() {
         long id = proposedSession();
         long revisionId = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-AGAIN001"))).path("revisionId").asLong();
-        assertThat(worker.runOnce()).isTrue();
+        assertThat(proposeNext()).isTrue();
         long version = rowVersion(revisionId);
 
         JsonNode again = api.ok(INSTRUCTOR, proposeAgain(id, 2));
@@ -837,8 +730,8 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         assertThat(rowVersion(revisionId)).isEqualTo(version);
         assertThat(courses("AI-AGAIN001")).isEqualTo(1);
 
-        assertThat(worker.runOnce()).isTrue();
-        assertThat(worker.runOnce()).isFalse();
+        assertThat(proposeNext()).isTrue();
+        assertThat(proposeNext()).isFalse();
         JsonNode view = api.ok(INSTRUCTOR, session(id));
         assertThat(view.path("steps").get(0).path("state").asText()).isEqualTo("confirmed");
         assertThat(view.path("steps").get(1).path("state").asText()).isEqualTo("proposed");
@@ -861,228 +754,84 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
         assertThat(view.path("currentStep").asInt()).isEqualTo(2);
         assertThat(view.path("courseId").asLong()).isEqualTo(courseId);
         assertThat(view.path("steps").get(0).path("state").asText()).isEqualTo("confirmed");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM learning_hub.course_drafting_reproposals",
-            Integer.class)).isZero();
         // a step not reached yet is refused the same way
         api.error(INSTRUCTOR, proposeAgain(id, 3), "CORE-VALIDATION_FAILED");
     }
 
     @Test
-    void proposingAgainCountsAgainstTheDailyAllowance() {
+    void aStepIsNotProposedAgainWithoutEnd() {
         long id = proposedSession();
-        api.ok(INSTRUCTOR, proposeAgain(id, 1));
-        worker.runOnce();
-        api.ok(INSTRUCTOR, proposeAgain(id, 1));
-        worker.runOnce();
+        jdbc.update("UPDATE learning_hub.course_drafting_steps SET attempts = 100 WHERE session_id = ?", id);
 
-        JsonNode refused = api.error(INSTRUCTOR, proposeAgain(id, 1), "ASSISTANT-JOB_RATE_LIMITED");
+        JsonNode refused = api.error(INSTRUCTOR, proposeAgain(id, 1), "CORE-VALIDATION_FAILED");
 
-        assertThat(refused.path("errors").get(0).path("message").asText()).contains("thử lại sau");
+        assertThat(refused.path("errors").get(0).path("code").asText()).isEqualTo("REPROPOSE_LIMIT");
         assertThat(api.ok(INSTRUCTOR, session(id)).path("steps").get(0).path("state").asText())
             .isEqualTo("proposed");
-        api.error(INSTRUCTOR, start(null), "ASSISTANT-JOB_RATE_LIMITED");
     }
 
     @Test
-    void retryingAFailedStepRequeuesItAndTheSessionGoesOn() {
-        when(proposer.propose(any(), any())).thenThrow(new GenerationException(SourceSummariser.TOO_THIN))
-            .thenAnswer(this::fixtureProposal);
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-        worker.runOnce();
+    void aSessionOfTheFormerInHouseAssistantIsMissingAndItsDraftIsAnOrdinaryOne() {
+        long id = proposedSession();
+        long courseId = api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-INHOUSE1"))).path("courseId").asLong();
+        jdbc.update("UPDATE learning_hub.course_drafting_sessions SET proposer = 'assistant' WHERE session_id = ?", id);
 
-        JsonNode retried = api.ok(INSTRUCTOR, proposeAgain(id, 1));
-
-        assertThat(retried.path("status").asText()).isEqualTo("active");
-        assertThat(retried.path("error").isNull()).isTrue();
-        assertThat(retried.path("steps").get(0).path("state").asText()).isEqualTo("proposing");
-        assertThat(retried.path("steps").get(0).path("error").isNull()).isTrue();
-        assertThat(worker.runOnce()).isTrue();
-        assertThat(api.ok(INSTRUCTOR, session(id)).path("steps").get(0).path("state").asText())
-            .isEqualTo("proposed");
+        api.error(INSTRUCTOR, session(id), "CORE-RESOURCE_NOT_FOUND");
+        api.error(INSTRUCTOR, stop(id), "CORE-RESOURCE_NOT_FOUND");
+        api.error(INSTRUCTOR, confirm(id, 2, Map.of()), "CORE-RESOURCE_NOT_FOUND");
+        assertThat(api.ok(INSTRUCTOR, get(SESSIONS + "/course/{courseId}", courseId)).isNull()).isTrue();
+        assertThat(api.ok(INSTRUCTOR, get("/api/v1/courses/{c}", courseId)).at("/revision/state").asText())
+            .isEqualTo("draft");
     }
 
     @Test
     void onlyItsAuthorProposesAgainAndOnlyAStepNotBeingProposed() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
+        long id = start();
 
         JsonNode busy = api.error(INSTRUCTOR, proposeAgain(id, 1), "CORE-VALIDATION_FAILED");
         assertThat(busy.path("errors").get(0).path("field").asText()).isEqualTo("step");
         assertThat(busy.path("errors").get(0).path("code").asText()).isEqualTo("INVALID_STATE");
-        worker.runOnce();
+        proposeNext();
         api.error(INSTRUCTOR, proposeAgain(id, 2), "CORE-VALIDATION_FAILED");
         api.error(ADMIN, proposeAgain(id, 1), "CORE-RESOURCE_NOT_FOUND");
         api.http(LEARNER, proposeAgain(id, 1), 403, "CORE-ACCESS_DENIED");
         api.error(ADMIN, stop(id), "CORE-RESOURCE_NOT_FOUND");
         api.http(LEARNER, stop(id), 403, "CORE-ACCESS_DENIED");
-        api.error(ADMIN, manual(id, 1), "CORE-RESOURCE_NOT_FOUND");
-        api.http(LEARNER, manual(id, 1), 403, "CORE-ACCESS_DENIED");
 
         JsonNode view = api.ok(INSTRUCTOR, session(id));
         assertThat(view.path("status").asText()).isEqualTo("active");
         assertThat(view.path("steps").get(0).path("state").asText()).isEqualTo("proposed");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM learning_hub.course_drafting_reproposals",
-            Integer.class)).isZero();
     }
 
     @Test
-    void stoppingAQueuedStepLeavesItToTheAuthorAndTheWorkerSkipsIt() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
+    void stoppingAWaitingStepLeavesItToTheAuthor() {
+        long id = start();
 
         JsonNode stopped = api.ok(INSTRUCTOR, stop(id));
 
         assertThat(stopped.path("status").asText()).isEqualTo("active");
         assertThat(stopped.path("steps").get(0).path("state").asText()).isEqualTo("manual");
-        assertThat(worker.runOnce()).isFalse();
+        assertThat(proposeNext()).isFalse();
         // the author fills the step in and confirms it as usual
         assertThat(api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-STOP0001"))).path("currentStep").asInt())
             .isEqualTo(2);
     }
 
     @Test
-    void stoppingWhileTheAssistantWritesDropsItsLateProposal() {
+    void aProposalSentAfterStopIsRefused() {
         long id = proposedSession();
         api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-STOP0002")));
-        // the author presses Dừng while the model writes step 2
-        when(proposer.propose(any(), any())).thenAnswer(invocation -> {
-            if (invocation.getArgument(1) == null) {
-                return null;
-            }
-            api.ok(INSTRUCTOR, stop(id));
-            return fixtureProposal(invocation);
-        });
+        api.ok(INSTRUCTOR, stop(id));
 
-        assertThat(worker.runOnce()).isTrue();
+        assertThatThrownBy(() -> as(INSTRUCTOR, () -> external.propose(id, 2, tree(OUTLINE))))
+            .isInstanceOf(ExternalDrafting.ProposalRefused.class).hasMessageContaining("manual");
 
         JsonNode view = api.ok(INSTRUCTOR, session(id));
         assertThat(view.path("status").asText()).isEqualTo("active");
         assertThat(view.path("steps").get(1).path("state").asText()).isEqualTo("manual");
         assertThat(view.path("steps").get(1).path("proposal").isNull()).isTrue();
-        assertThat(worker.runOnce()).isFalse();
         // nothing is being proposed now: stopping again changes nothing
         assertThat(api.ok(INSTRUCTOR, stop(id)).path("steps").get(1).path("state").asText()).isEqualTo("manual");
-    }
-
-    @Test
-    void fillingAFailedStepByHandEndsTheAssistantsPartOfTheSession() {
-        when(proposer.propose(any(), any())).thenThrow(new GenerationException(SourceSummariser.TOO_THIN))
-            .thenAnswer(this::fixtureProposal);
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-        worker.runOnce();
-
-        JsonNode manual = api.ok(INSTRUCTOR, manual(id, 1));
-
-        assertThat(manual.path("status").asText()).isEqualTo("manual");
-        assertThat(manual.path("error").isNull()).isTrue();
-        assertThat(manual.path("steps").get(0).path("state").asText()).isEqualTo("manual");
-        assertThat(worker.runOnce()).isFalse();
-        api.error(INSTRUCTOR, proposeAgain(id, 1), "CORE-VALIDATION_FAILED");
-        api.error(INSTRUCTOR, confirm(id, 1, basics("AI-MANUAL01")), "CORE-VALIDATION_FAILED");
-        assertThat(courses("AI-MANUAL01")).isZero();
-        assertThat(api.ok(INSTRUCTOR, session(id)).path("steps")).hasSize(1);
-    }
-
-    @Test
-    void fillingByHandWhileTheAssistantWritesDropsItsLateProposal() {
-        long id = proposedSession();
-        api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-MANUAL02")));
-        when(proposer.propose(any(), any())).thenAnswer(invocation -> {
-            if (invocation.getArgument(1) == null) {
-                return null;
-            }
-            api.ok(INSTRUCTOR, manual(id, 2));
-            return fixtureProposal(invocation);
-        });
-
-        worker.runOnce();
-
-        JsonNode view = api.ok(INSTRUCTOR, session(id));
-        assertThat(view.path("status").asText()).isEqualTo("manual");
-        assertThat(view.path("steps").get(1).path("state").asText()).isEqualTo("manual");
-        assertThat(view.path("steps").get(1).path("proposal").isNull()).isTrue();
-        assertThat(view.path("steps")).hasSize(2);
-        assertThat(worker.runOnce()).isFalse();
-    }
-
-    @Test
-    void onlyTheCurrentStepNotYetConfirmedIsFilledByHand() {
-        long id = proposedSession();
-        api.ok(INSTRUCTOR, confirm(id, 1, basics("AI-MANUAL03")));
-
-        api.error(INSTRUCTOR, manual(id, 1), "CORE-VALIDATION_FAILED");
-        api.error(INSTRUCTOR, manual(id, 3), "CORE-VALIDATION_FAILED");
-
-        assertThat(api.ok(INSTRUCTOR, session(id)).path("status").asText()).isEqualTo("active");
-    }
-
-    // ---- review fixes: upload cap, unused sources, interrupted claims -----------------------------------------------
-
-    @Test
-    void chatAttachmentsNoSessionUsesAreCappedPerDay() {
-        for (int upload = 0; upload < 10; upload++) {
-            api.ok(INSTRUCTOR, uploadSource());
-        }
-        int documentsBefore = documents();
-
-        JsonNode refused = api.error(INSTRUCTOR, uploadSource(), "ASSISTANT-JOB_RATE_LIMITED");
-
-        assertThat(refused.path("errors").get(0).path("field").asText()).isEqualTo("limit");
-        assertThat(refused.path("errors").get(0).path("code").asText()).isEqualTo("DAILY_UPLOAD_LIMIT");
-        assertThat(refused.path("errors").get(0).path("message").asText()).contains("thử lại sau");
-        assertThat(documents()).isEqualTo(documentsBefore);
-        // sources a session uses and other people's uploads do not count
-        api.ok(INSTRUCTOR, start(null));
-        api.error(INSTRUCTOR, uploadSource(), "ASSISTANT-JOB_RATE_LIMITED");
-        api.ok(ADMIN, uploadSource());
-    }
-
-    @Test
-    void onlyOldSourcesNoSessionUsesAreDeleted() {
-        long unusedOld = api.ok(INSTRUCTOR, uploadSource()).path("documentId").asLong();
-        long unusedNew = api.ok(INSTRUCTOR, uploadSource()).path("documentId").asLong();
-        long usedOld = api.ok(INSTRUCTOR, start(null)).path("source").path("documentId").asLong();
-        jdbc.update("UPDATE learning_hub.knowledge_documents SET create_time = now() - interval '2 days' "
-            + "WHERE document_id IN (?, ?)", unusedOld, usedOld);
-
-        assertThat(drafting.unusedSourcesBefore(OffsetDateTime.now().minusHours(24), 100)).containsExactly(unusedOld);
-        unusedSources.run();
-
-        assertThat(jdbc.queryForList("SELECT document_id FROM learning_hub.knowledge_documents WHERE document_id IN "
-            + "(?, ?, ?)", Long.class, unusedOld, unusedNew, usedOld)).containsExactlyInAnyOrder(unusedNew, usedOld);
-    }
-
-    @Test
-    void onlyClaimsOlderThanTheCutOffAreRequeued() {
-        long stale = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-        long fresh = api.ok(ADMIN, start(Map.of("ownerOrgId", ownOrg))).path("id").asLong();
-        jdbc.update("UPDATE learning_hub.course_drafting_steps SET claimed_at = now() - interval '10 minutes', "
-            + "attempts = 1 WHERE session_id = ?", stale);
-        jdbc.update("UPDATE learning_hub.course_drafting_steps SET claimed_at = now(), attempts = 1 "
-            + "WHERE session_id = ?", fresh);
-
-        int requeued = drafting.requeueInterrupted(OffsetDateTime.now().minusMinutes(5), -1);
-
-        assertThat(requeued).isEqualTo(1);
-        assertThat(claimedAt(stale)).isNull();
-        assertThat(claimedAt(fresh)).isNotNull();
-        // the step this instance is proposing stays claimed whatever its age
-        jdbc.update("UPDATE learning_hub.course_drafting_steps SET claimed_at = now() - interval '10 minutes' "
-            + "WHERE session_id = ?", fresh);
-        long freshStep = jdbc.queryForObject("SELECT step_id FROM learning_hub.course_drafting_steps "
-            + "WHERE session_id = ?", Long.class, fresh);
-        assertThat(drafting.requeueInterrupted(OffsetDateTime.now().minusMinutes(5), freshStep)).isZero();
-        assertThat(drafting.interruptedAtCap(1, OffsetDateTime.now().minusMinutes(5), freshStep)).isEmpty();
-        assertThat(drafting.interruptedAtCap(1, OffsetDateTime.now().minusMinutes(5), -1))
-            .extracting(DraftingStepRow::sessionId).containsExactly(fresh);
-    }
-
-    private Object claimedAt(long sessionId) {
-        return jdbc.queryForObject("SELECT claimed_at FROM learning_hub.course_drafting_steps WHERE session_id = ?",
-            Object.class, sessionId);
-    }
-
-    private MockMultipartHttpServletRequestBuilder uploadSource() {
-        return multipart(SESSIONS + "/sources").file(new MockMultipartFile("file", "dinh-kem.md", "text/markdown",
-            ("# Đính kèm\n\nNội dung " + System.nanoTime() + ".\n").getBytes(StandardCharsets.UTF_8)));
     }
 
     private boolean aiGenerated(long revisionId) {
@@ -1092,10 +841,6 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
 
     private MockHttpServletRequestBuilder proposeAgain(long id, int step) {
         return post(SESSIONS + "/{id}/steps/{step}/propose-again", id, step);
-    }
-
-    private MockHttpServletRequestBuilder manual(long id, int step) {
-        return post(SESSIONS + "/{id}/steps/{step}/manual", id, step);
     }
 
     private MockHttpServletRequestBuilder stop(long id) {
@@ -1170,8 +915,8 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     }
 
     private long proposedSession() {
-        long id = api.ok(INSTRUCTOR, start(null)).path("id").asLong();
-        assertThat(worker.runOnce()).isTrue();
+        long id = start();
+        assertThat(proposeNext()).isTrue();
         return id;
     }
 
@@ -1195,13 +940,5 @@ class CourseDraftingIT extends AssessmentIntegrationTest {
     private int courses(String code) {
         return jdbc.queryForObject("SELECT count(*) FROM learning_hub.courses WHERE lower(code) = lower(?)",
             Integer.class, code);
-    }
-
-    private int sessions() {
-        return jdbc.queryForObject("SELECT count(*) FROM learning_hub.course_drafting_sessions", Integer.class);
-    }
-
-    private int documents() {
-        return jdbc.queryForObject("SELECT count(*) FROM learning_hub.knowledge_documents", Integer.class);
     }
 }

@@ -100,8 +100,7 @@ public class AgentService {
                 "Tin nhắn phải từ 1 đến " + MAX_USER_LENGTH + " ký tự.");
         }
 
-        return stream(question, request.conversationId(), request.skill(), request.context(),
-            request.attachmentDocumentId());
+        return stream(question, request.conversationId(), request.skill(), request.context());
     }
 
     /**
@@ -123,19 +122,11 @@ public class AgentService {
      */
     public StreamingResponseBody stream(String question, Long conversationId, String requestedSkill,
                                         LessonContext lesson) {
-        return stream(question, conversationId, requestedSkill, lesson, null);
-    }
-
-    public StreamingResponseBody stream(String question, Long conversationId, String requestedSkill,
-                                        LessonContext lesson, Long attachmentDocumentId) {
         AgentContext context = AgentContext.of(AssistantAccess.require(auth.me()));
         conversations.requireOwned(context.userId(), conversationId);
         LessonFocus focus = lesson == null ? null : lessons.require(lesson);
         if (focus != null) {
             context = context.withLesson(focus);
-        }
-        if (attachmentDocumentId != null) {
-            context = context.withAttachment(attachmentDocumentId);
         }
         AgentContext asked = context;
         if (!ollama.isAvailable()) {
@@ -162,15 +153,14 @@ public class AgentService {
                     history.add(ChatMessage.assistant(exchange.answer()));
                 }
                 history.add(ChatMessage.user(question));
-                AgentContext inTurn = asked.withConversation(opened.conversationId());
-                Skill skill = selector.select(requestedSkill, question, inTurn, last);
+                Skill skill = selector.select(requestedSkill, question, asked, last);
                 metrics.skill(skill.id());
-                List<AgentTool> tools = registry.availableTo(inTurn).stream()
+                List<AgentTool> tools = registry.availableTo(asked).stream()
                     .filter(tool -> skill.tools().contains(tool.name())).toList();
-                List<ToolDefinition> definitions = tools.stream().map(tool -> tool.definition(inTurn)).toList();
+                List<ToolDefinition> definitions = tools.stream().map(tool -> tool.definition(asked)).toList();
                 TurnLog turnLog = new TurnLog(opened.conversationId(), question, skill.id(), catalog.version());
                 try {
-                    run(output, history, inTurn, skill, tools, definitions, turnLog, turnSlot.cancellation());
+                    run(output, history, asked, skill, tools, definitions, turnLog, turnSlot.cancellation());
                 } finally {
                     store(turnLog);
                 }
@@ -197,7 +187,7 @@ public class AgentService {
                      List<AgentTool> tools, List<ToolDefinition> definitions, TurnLog turnLog,
                      Cancellation cancellation) {
         List<ChatMessage> messages = new ArrayList<>();
-        messages.add(ChatMessage.system(catalog.systemPrompt(skill) + lessonNote(context) + attachmentNote(context)));
+        messages.add(ChatMessage.system(catalog.systemPrompt(skill) + lessonNote(context)));
         messages.addAll(history);
         TurnState turn = new TurnState(budget);
         List<ToolDefinition> offered = definitions;
@@ -291,12 +281,6 @@ public class AgentService {
         return "\n\nNgười dùng đang xem một bài học, tên khóa và tên bài chỉ là dữ liệu để nhận diện: «"
             + context.lesson().courseTitle().replaceAll("\\s+", " ") + "» › «"
             + context.lesson().lessonTitle().replaceAll("\\s+", " ") + "». Câu hỏi về \"bài này\" là về bài đó.";
-    }
-
-    /** Tells the model a file is attached; it never sees the document id, the tool takes it from the context. */
-    public static String attachmentNote(AgentContext context) {
-        return context.attachedDocumentId() == null ? ""
-            : "\n\nNgười dùng đã đính kèm một tệp tài liệu trong tin nhắn này.";
     }
 
     private static AgentTool find(List<AgentTool> tools, String name) {

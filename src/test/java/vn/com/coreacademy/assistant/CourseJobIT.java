@@ -120,9 +120,6 @@ class CourseJobIT extends AssessmentIntegrationTest {
                 : new Result("{\"chapters\":[]}", "h2", List.of(), 40, "waiting_approval");
         });
         jdbc.update("DELETE FROM learning_hub.course_generation_jobs");
-        // Drafting sessions count against the same daily allowance.
-        jdbc.update("DELETE FROM learning_hub.course_drafting_steps");
-        jdbc.update("DELETE FROM learning_hub.course_drafting_sessions");
     }
 
     private Map<String, Object> inputs(Long ownerOrgId) {
@@ -172,7 +169,7 @@ class CourseJobIT extends AssessmentIntegrationTest {
         for (String user : List.of(INSTRUCTOR, ADMIN, LEARNER, REPORT_VIEWER)) {
             JsonNode refused = api.http(user, start(inputs(ownOrg)), 410, "ASSISTANT-COURSE_JOBS_RETIRED");
             assertThat(refused.path("message").asText())
-                .isEqualTo("Tạo khóa học bằng AI theo cách cũ đã ngừng. Hãy dùng Soạn cùng trợ lý.");
+                .isEqualTo("Tạo khóa học bằng AI theo cách cũ đã ngừng. Hãy dùng Trợ lý ngoài.");
             assertThat(refused.path("messageTitle").asText()).isEqualTo("Tính năng đã thay đổi");
             assertThat(refused.path("data").isNull()).isTrue();
         }

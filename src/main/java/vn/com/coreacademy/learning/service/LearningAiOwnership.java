@@ -157,6 +157,25 @@ public class LearningAiOwnership {
         }
     }
 
+    /** The same decision for a lesson saved alone; the other lessons keep their states. */
+    void reconcile(CourseLesson lesson, Snapshot before, LearningRequests.LessonInput sent, String actor) {
+        Before old = before.lessons().stream().flatMap(List::stream)
+            .filter(row -> row.id().equals(lesson.getId())).findFirst().orElse(null);
+        String state = stateOf(old, sent);
+        if (!state.equals(lesson.getAiState())) {
+            lesson.setAiState(state);
+            repository.save(lesson, actor);
+        }
+    }
+
+    /** Lessons a structure save added to an AI managed course start empty, so the job may write them. */
+    void reconcileStructure(Long revisionId, String actor) {
+        repository.lessons(revisionId).stream().filter(lesson -> lesson.getAiState() == null).forEach(lesson -> {
+            lesson.setAiState(repository.lessonBlocks(lesson.getId()).isEmpty() ? PENDING : USER_EDITED);
+            repository.save(lesson, actor);
+        });
+    }
+
     private static Before at(Snapshot before, int chapter, int lesson) {
         return chapter < before.lessons().size() && lesson < before.lessons().get(chapter).size()
             ? before.lessons().get(chapter).get(lesson) : null;

@@ -99,9 +99,12 @@ public class CommunityLearningService implements LearningResourceExtension {
     @Transactional
     public void cloneResources(Long sourceRevisionId, Long targetRevisionId, Map<Long, Long> lessonIds) {
         var actor = policy.actor();
-        var target = courses.editable(targetRevisionId);
+        var target = courses.writable(targetRevisionId);
         for (var source : learning.links(sourceRevisionId)) {
-            publishable(source.getContentRevisionId(), target.ownerOrgId(), actor);
+            // Người cùng soạn mở bản nháp mới chỉ giữ nguyên liên kết đã có; người xuất bản khóa vẫn bị kiểm tra đủ.
+            if (target.canManage()) {
+                publishable(source.getContentRevisionId(), target.ownerOrgId(), actor);
+            }
             if (source.getLessonId() != null && !lessonIds.containsKey(source.getLessonId())) {
                 throw new BusinessException(CommunityResponseCode.INVALID_REFERENCE);
             }

@@ -14,8 +14,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.learning.constants.LearningCodes.AssignmentStatus;
+import vn.com.coreacademy.learning.constants.LearningCodes.BlockType;
 import vn.com.coreacademy.learning.constants.LearningCodes.CatalogStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.CourseStatus;
+import vn.com.coreacademy.learning.dto.DraftSignal;
 import vn.com.coreacademy.learning.dto.LearningViews;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
 import vn.com.coreacademy.learning.constants.LearningCodes.RecipientStatus;
@@ -32,6 +34,7 @@ import vn.com.coreacademy.learning.entity.Course;
 import vn.com.coreacademy.learning.entity.CourseAssessment;
 import vn.com.coreacademy.learning.entity.CourseAssignment;
 import vn.com.coreacademy.learning.entity.CourseChapter;
+import vn.com.coreacademy.learning.entity.CourseCollaborator;
 import vn.com.coreacademy.learning.entity.CourseCompletionRule;
 import vn.com.coreacademy.learning.entity.CourseEnrollment;
 import vn.com.coreacademy.learning.entity.CourseLesson;
@@ -135,6 +138,15 @@ public class LearningRepository {
 
     public void incrementVersion(LearningRecord value) {
         entityManager.lock(value, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+    }
+
+    /**
+     * Báo cho mọi instance backend. PostgreSQL chỉ gửi khi transaction commit, nên lần lưu bị hủy không báo gì và ai
+     * nhận tin cũng đọc được dữ liệu mới.
+     */
+    public void signal(DraftSignal signal) {
+        entityManager.createNativeQuery("select count(*) from pg_notify(:channel, :payload)")
+            .setParameter("channel", DraftSignal.CHANNEL).setParameter("payload", signal.encode()).getSingleResult();
     }
 
     /**
@@ -294,6 +306,71 @@ public class LearningRepository {
             """, LessonBlock.class, Map.of("id", revisionId));
     }
 
+    public List<LessonBlock> lessonBlocks(Long lessonId) {
+        return query("""
+            select b
+            from LessonBlock b
+            where b.lessonId = :id
+            order by b.sortNo, b.id
+            """, LessonBlock.class, Map.of("id", lessonId));
+    }
+
+    public List<ProcessStep> lessonSteps(Long lessonId) {
+        return query("""
+            select s
+            from ProcessStep s, LessonBlock b
+            where s.blockId = b.id and b.lessonId = :id
+            order by s.sortNo, s.id
+            """, ProcessStep.class, Map.of("id", lessonId));
+    }
+
+    public List<BlockAsset> blockAssetLinks(Long blockId) {
+        return query("""
+            select a from BlockAsset a where a.blockId = :id order by a.sortNo, a.id
+            """, BlockAsset.class, Map.of("id", blockId));
+    }
+
+    /** Ghi người vừa gõ vào bài mà không tăng version; aiState chỉ áp cho bài của khóa do AI viết. */
+    public void textEdited(Long lessonId, String actor, String aiState) {
+        entityManager.createQuery("""
+            update CourseLesson l
+            set l.updatedBy = :actor, l.updateTime = :now,
+                l.aiState = case when l.aiState is null then null else :edited end
+            where l.id = :id
+            """).setParameter("actor", actor).setParameter("now", Instant.now())
+            .setParameter("edited", aiState).setParameter("id", lessonId).executeUpdate();
+    }
+
+    public List<BlockAsset> lessonAssetLinks(Long lessonId) {
+        return query("""
+            select a
+            from BlockAsset a, LessonBlock b
+            where a.blockId = b.id and b.lessonId = :id
+            order by a.sortNo, a.id
+            """, BlockAsset.class, Map.of("id", lessonId));
+    }
+
+    /** Số khối của các bài khác trong bản nháp: giới hạn khối tính trên cả khóa. */
+    public long blocksOutside(Long revisionId, Long lessonId) {
+        return entityManager.createQuery("""
+            select count(b)
+            from LessonBlock b, CourseLesson l, CourseChapter c
+            where b.lessonId = l.id and l.chapterId = c.id and c.revisionId = :revision and l.id <> :lesson
+            """, Long.class).setParameter("revision", revisionId).setParameter("lesson", lessonId).getSingleResult();
+    }
+
+    /** Mã Kịch bản của các bài khác: mỗi mã chỉ dùng một lần trong khóa. */
+    @SuppressWarnings("unchecked")
+    public List<String> roleplayKeysOutside(Long revisionId, Long lessonId) {
+        return entityManager.createNativeQuery("""
+            select b.roleplay_model ->> 'key'
+            from learning_hub.lesson_blocks b
+            join learning_hub.course_lessons l on l.lesson_id = b.lesson_id
+            join learning_hub.course_chapters c on c.chapter_id = l.chapter_id
+            where c.revision_id = :revision and l.lesson_id <> :lesson and b.roleplay_model is not null
+            """).setParameter("revision", revisionId).setParameter("lesson", lessonId).getResultList();
+    }
+
     public List<ProcessStep> steps(Long revisionId) {
         return query("""
             select s
@@ -365,6 +442,43 @@ public class LearningRepository {
             and m.leftAt is null
             order by m.userId
             """, LearningGroupMember.class, Map.of("id", groupId));
+    }
+
+    /** Theo thứ tự mời. */
+    public List<CourseCollaborator> collaborators(Long courseId) {
+        return query("""
+            select c
+            from CourseCollaborator c
+            where c.courseId = :id
+            order by c.id
+            """, CourseCollaborator.class, Map.of("id", courseId));
+    }
+
+    public Optional<CourseCollaborator> collaborator(Long courseId, String userId) {
+        return query("""
+            select c
+            from CourseCollaborator c
+            where c.courseId = :id and c.userId = :user
+            """, CourseCollaborator.class, Map.of("id", courseId, "user", userId)).stream().findFirst();
+    }
+
+    /** Bài chứa khối Mô phỏng luồng này của bản nháp; rỗng khi khối không có hoặc là loại khác. */
+    public Optional<Long> flowLesson(Long revisionId, Long blockId) {
+        return query("""
+            select l.id
+            from LessonBlock b, CourseLesson l, CourseChapter c
+            where b.id = :block and b.blockType = :flow and l.id = b.lessonId and c.id = l.chapterId
+              and c.revisionId = :revision
+            """, Long.class, Map.of("block", blockId, "revision", revisionId, "flow", BlockType.FLOW)).stream()
+            .findFirst();
+    }
+
+    public List<Course> coursesUsingScorm(Long packageId) {
+        return query("""
+            select distinct k
+            from Course k, CourseRevision r, CourseChapter c, CourseLesson l
+            where l.scormPackageId = :id and c.id = l.chapterId and r.id = c.revisionId and k.id = r.courseId
+            """, Course.class, Map.of("id", packageId));
     }
 
     public List<CourseShare> shares(Long courseId) {

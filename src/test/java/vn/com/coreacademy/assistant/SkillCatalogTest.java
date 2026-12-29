@@ -2,7 +2,6 @@ package vn.com.coreacademy.assistant;
 
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import vn.com.coreacademy.assistant.config.AssistantModels;
@@ -19,7 +18,7 @@ class SkillCatalogTest {
         SkillCatalog catalog = new SkillCatalog();
 
         assertThat(catalog.all()).extracting(Skill::id)
-            .containsExactlyInAnyOrder("qa_tai_lieu", "dieu_huong", "ho_so", "tom_tat_bai", "hoi_bai_hoc", "tro_chuyen", "tao_khoa_hoc",
+            .containsExactlyInAnyOrder("qa_tai_lieu", "dieu_huong", "ho_so", "tom_tat_bai", "hoi_bai_hoc", "tro_chuyen",
                 "hoc_tap_cua_toi");
         assertThat(catalog.find("qa_tai_lieu").orElseThrow().tools())
             .containsExactly("search_documents", "search_courses", "search_community");
@@ -33,8 +32,8 @@ class SkillCatalogTest {
     @Test
     void anExampleReplyNeverShowsAToolCallAsText() {
         SkillCatalog catalog = new SkillCatalog();
-        Set<String> toolNames = Stream.concat(catalog.all().stream().flatMap(skill -> skill.tools().stream()),
-            Stream.of("start_course_drafting")).collect(java.util.stream.Collectors.toSet());
+        Set<String> toolNames = catalog.all().stream().flatMap(skill -> skill.tools().stream())
+            .collect(java.util.stream.Collectors.toSet());
 
         for (Skill skill : catalog.all()) {
             skill.examples().lines().filter(line -> line.startsWith("Trợ lý:")).forEach(reply ->
@@ -47,7 +46,6 @@ class SkillCatalogTest {
         SkillCatalog catalog = new SkillCatalog();
 
         assertThat(catalog.find("dieu_huong").orElseThrow().requiredTools()).containsExactly("open_screen");
-        assertThat(catalog.find("tao_khoa_hoc").orElseThrow().requiredTools()).containsExactly("start_course_drafting");
         assertThat(catalog.find("hoc_tap_cua_toi").orElseThrow().requiredTools()).containsExactly("my_learning");
         assertThat(catalog.find("tro_chuyen").orElseThrow().requiredTools()).isEmpty();
         catalog.all().forEach(skill -> assertThat(skill.tools()).as(skill.id()).containsAll(skill.requiredTools()));
@@ -133,8 +131,8 @@ class SkillCatalogTest {
     @Test
     void noSharedPromptFileNamesATool() {
         SkillCatalog catalog = new SkillCatalog();
-        Set<String> toolNames = Stream.concat(catalog.all().stream().flatMap(skill -> skill.tools().stream()),
-            Stream.of("start_course_drafting")).collect(java.util.stream.Collectors.toSet());
+        Set<String> toolNames = catalog.all().stream().flatMap(skill -> skill.tools().stream())
+            .collect(java.util.stream.Collectors.toSet());
 
         for (String shared : List.of(catalog.style(), catalog.suggestions(), catalog.explainPrompt())) {
             assertThat(toolNames).noneMatch(shared::contains);

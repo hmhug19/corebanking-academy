@@ -9,12 +9,13 @@ import vn.com.coreacademy.learning.dto.LearningDetails.LearnerFacets;
 import vn.com.coreacademy.learning.service.LearningAccessPolicy.SearchScope;
 
 public interface CourseRepositoryCustom {
-    /** failedCourseIds: khóa học viên thi cuối khóa chưa đạt, do service lấy qua cổng quiz; rỗng ở chế độ MANAGE. */
+    /** failedCourseIds: khóa học viên thi cuối khóa chưa đạt, do service lấy qua cổng quiz; rỗng ở chế độ MANAGE.
+     * coauthor: ở chế độ MANAGE, lời mời cùng soạn trong đơn vị của người gọi đang có tác dụng. */
     record CourseSearch(String mode, String actorId, Long actorOrgId, Set<Long> ancestorIds, SearchScope scope,
                         String q, Long fieldId, Long programId, Long moduleId, String level,
                         String requirement, String learningStatus, String publicationState, Boolean overdue,
                         Boolean assigned, Boolean failed, Long courseId, Set<Long> failedCourseIds,
-                        boolean withoutModule) {
+                        boolean withoutModule, boolean coauthor) {
     }
 
     /** Đếm theo trạng thái lần học hiện hành; assigned và mandatory do service lấy từ danh sách. */

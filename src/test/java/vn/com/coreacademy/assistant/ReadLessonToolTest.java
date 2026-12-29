@@ -31,7 +31,7 @@ import static org.mockito.Mockito.when;
 class ReadLessonToolTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final AgentContext CONTEXT = new AgentContext("000004", null, null,
-        new LessonFocus(26, 3, 88, "Tín dụng", "Chương 1", "Bài 1"), null);
+        new LessonFocus(26, 3, 88, "Tín dụng", "Chương 1", "Bài 1"));
 
     private final LessonReader reader = mock(LessonReader.class);
     private final ReadLessonTool tool = new ReadLessonTool(reader);

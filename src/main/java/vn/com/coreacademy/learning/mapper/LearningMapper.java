@@ -43,6 +43,7 @@ public interface LearningMapper {
 
     LearningViews.CourseView view(Course value);
 
+    @Mapping(target = "lastSavedBy", ignore = true)
     LearningViews.CourseRevisionView view(CourseRevision value);
 
     LearningViews.CourseObjectiveView view(CourseObjective value);

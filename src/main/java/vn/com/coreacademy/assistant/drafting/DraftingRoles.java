@@ -5,8 +5,8 @@ import vn.com.coreacademy.identity.constants.RoleCodes;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
 
 /**
- * The roles that may use Soạn cùng trợ lý: those that manage courses. The drafting endpoints, the Kết nối trợ lý
- * ngoài endpoints and the MCP endpoint all ask here, so the set has one source.
+ * The roles that may draft a course with a Trợ lý ngoài: those that manage courses. The drafting endpoints, the
+ * Kết nối trợ lý ngoài endpoints and the MCP endpoint all ask here, so the set has one source.
  */
 public final class DraftingRoles {
     private DraftingRoles() {

@@ -15,7 +15,15 @@ public final class LearningDetails {
 
     public record CourseDetail(LearningViews.CourseView course, LearningViews.CourseRevisionView revision,
                                List<LearningViews.CourseObjectiveView> objectives, List<ChapterDetail> chapters,
-                               LearningViews.CourseCompletionRuleView completionRule, Long finalQuizId) {
+                               LearningViews.CourseCompletionRuleView completionRule, Long finalQuizId,
+                               @Schema(description = "Chỉ có khi người gọi soạn khóa; null với học viên.")
+                               LearningViews.CourseAuthoringView authoring) {
+        public CourseDetail(LearningViews.CourseView course, LearningViews.CourseRevisionView revision,
+                            List<LearningViews.CourseObjectiveView> objectives, List<ChapterDetail> chapters,
+                            LearningViews.CourseCompletionRuleView completionRule, Long finalQuizId) {
+            this(course, revision, objectives, chapters, completionRule, finalQuizId, null);
+        }
+
         public CourseDetail(LearningViews.CourseView course, LearningViews.CourseRevisionView revision,
                             List<LearningViews.CourseObjectiveView> objectives, List<ChapterDetail> chapters,
                             LearningViews.CourseCompletionRuleView completionRule) {
@@ -105,7 +113,9 @@ public final class LearningDetails {
                               Long completedRequiredLessonCount, Long requiredLessonCount, String deadlineStatus,
                               Long mediaAssetId, Integer lastPdfPage, BigDecimal lastVideoPositionSeconds, Long fieldId,
                               String fieldName, String programName, String moduleName, boolean failed,
-                              BigDecimal bestScorePercent, RatingSummary rating, Long coverAssetId) {
+                              BigDecimal bestScorePercent, RatingSummary rating, Long coverAssetId,
+                              @Schema(description = "Người gọi được mời cùng soạn khóa này mà không quản lý khóa.")
+                              boolean invited) {
         /**
          * Dạng không có rating cho truy vấn search: Hibernate dựng thẻ từ các cột của câu SQL, còn điểm đánh giá của
          * khóa do service điền theo từng trang bằng withRating. coverAssetId là ảnh bìa của đúng revision trên thẻ;
@@ -121,13 +131,13 @@ public final class LearningDetails {
                           Long completedRequiredLessonCount, Long requiredLessonCount, String deadlineStatus,
                           Long mediaAssetId, Integer lastPdfPage, BigDecimal lastVideoPositionSeconds, Long fieldId,
                           String fieldName, String programName, String moduleName, boolean failed,
-                          BigDecimal bestScorePercent, Long coverAssetId) {
+                          BigDecimal bestScorePercent, Long coverAssetId, boolean invited) {
             this(courseId, revisionId, code, title, programId, moduleId, level, requirement, publicationState,
                 lifecycleStatus, lessonCount, durationSeconds, assignedCount, enrollmentId, learningStatus,
                 progressPercent, dueAt, assigned, overdue, updateTime, cycleNo, startedAt, lastAccessAt,
                 completedAt, lastLessonId, lastBlockId, completedRequiredLessonCount, requiredLessonCount,
                 deadlineStatus, mediaAssetId, lastPdfPage, lastVideoPositionSeconds, fieldId, fieldName,
-                programName, moduleName, failed, bestScorePercent, null, coverAssetId);
+                programName, moduleName, failed, bestScorePercent, null, coverAssetId, invited);
         }
 
         /**
@@ -149,7 +159,7 @@ public final class LearningDetails {
                 learningStatus, progressPercent, dueAt, assigned, overdue, updateTime, cycleNo, startedAt,
                 lastAccessAt, completedAt, lastLessonId, lastBlockId, completedRequiredLessonCount,
                 requiredLessonCount, deadlineStatus, mediaAssetId, lastPdfPage, lastVideoPositionSeconds, fieldId,
-                fieldName, programName, moduleName, failed, score, rating, coverAssetId);
+                fieldName, programName, moduleName, failed, score, rating, coverAssetId, invited);
         }
 
         /**
@@ -162,7 +172,8 @@ public final class LearningDetails {
                 learningStatus, progressPercent, dueAt, assigned, overdue, updateTime, cycleNo, startedAt,
                 lastAccessAt, completedAt, lastLessonId, lastBlockId, completedRequiredLessonCount,
                 requiredLessonCount, deadlineStatus, mediaAssetId, lastPdfPage, lastVideoPositionSeconds, fieldId,
-                fieldName, programName, moduleName, failed, bestScorePercent, courseRating, coverAssetId);
+                fieldName, programName, moduleName, failed, bestScorePercent, courseRating, coverAssetId,
+                invited);
         }
     }
 
