@@ -50,7 +50,7 @@ public class LearnerProfileService {
     }
 
     private static LearnerProfile.Path path(PathDetail path) {
-        PathStage current = LearningPathService.currentStage(path);
+        PathStage current = LearningPathService.openStage(path.stages());
         int stagesDone = (int) path.stages().stream()
             .filter(stage -> PathStageState.COMPLETED.equals(stage.state())).count();
         return new LearnerProfile.Path(path.pathId(), path.name(), path.state(), stagesDone, path.stages().size(),

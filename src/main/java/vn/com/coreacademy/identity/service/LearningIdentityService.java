@@ -65,7 +65,7 @@ public class LearningIdentityService {
             .map(user -> new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()));
     }
 
-    /** Như {@link #person} kèm trạng thái tài khoản, cho màn hình phải nói rõ tài khoản đã khóa hoặc ngừng hoạt động. */
+    /** Như {@link #person} kèm trạng thái, cho màn hình phải nói rõ tài khoản đã khóa hoặc ngừng hoạt động. */
     public Optional<Account> account(String id) {
         return users.findById(id).map(user -> new Account(
             new Person(user.getId(), user.getFullName(), user.getOrgId(), user.getTeamId()),

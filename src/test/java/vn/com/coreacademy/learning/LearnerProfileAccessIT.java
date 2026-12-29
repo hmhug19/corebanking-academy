@@ -135,10 +135,23 @@ class LearnerProfileAccessIT extends AssessmentIntegrationTest {
         opens(viewer, inTeam);
         opens(viewer, inSister);
 
-        jdbc.update("delete from learning_hub.user_roles where user_id = ? and scope = 'TEAM'", viewer);
+        jdbc.update("update learning_hub.user_roles set active = false where user_id = ? and scope = 'TEAM'", viewer);
 
         refusedAlike(viewer, inTeam);
         opens(viewer, inSister);
+    }
+
+    /** Lỗi tham số chỉ được lộ ra với người caller mở được, nếu không nó cho biết ai đang ở trong phạm vi. */
+    @Test
+    void outsideTheScopeAnInvalidParameterIsNotReported() {
+        String viewer = viewer("TEAM", child, teamA);
+        String outside = learner(child, teamB);
+
+        for (String query : List.of("/courses?status=sai", "/courses?sort=sai", "/courses?size=101",
+                "/attempts?size=101")) {
+            api.error(viewer, get(PROFILE + query, outside), "LEARNING-NOT_FOUND");
+            api.error(viewer, get(PROFILE + query, learner(child, teamA)), "CORE-VALIDATION_FAILED");
+        }
     }
 
     private void opens(String caller, String target) {

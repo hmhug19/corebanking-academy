@@ -91,8 +91,8 @@ public class AssessmentReportService {
     }
 
     /**
-     * Mọi lượt thi của một người trong Phạm vi phụ trách của caller. Quyền xét theo nơi người đó đang làm việc nên không
-     * giới hạn theo đơn vị/nhóm lúc thi như các báo cáo.
+     * Mọi lượt thi của một người trong Phạm vi phụ trách của caller. Quyền xét theo nơi người đó đang làm việc nên
+     * không giới hạn theo đơn vị/nhóm lúc thi như các báo cáo.
      */
     public PageResponse<AssessmentViews.LearnerAttempt> attemptsOf(String userId, int page, int size) {
         String learnerId = learning.requireOverseenPerson(userId).person().id();

@@ -70,11 +70,6 @@ public class LearningPathService {
         return details(person, visiblePaths(person).stream().filter(PathRow::own).toList());
     }
 
-    /** Chặng đang mở đầu tiên; null khi chưa mở chặng nào tiếp theo hoặc đã xong lộ trình. */
-    static PathStage currentStage(PathDetail path) {
-        return openStage(path.stages());
-    }
-
     private Person learner() {
         Actor actor = access.actor();
         access.requireLearner(actor);
@@ -182,7 +177,8 @@ public class LearningPathService {
             .map(PathCourse::courseId).orElse(null);
     }
 
-    private static PathStage openStage(List<PathStage> stages) {
+    /** Chặng đang mở đầu tiên; null khi chưa mở chặng nào tiếp theo hoặc đã xong lộ trình. */
+    static PathStage openStage(List<PathStage> stages) {
         return stages.stream().filter(stage -> PathStageState.OPEN.equals(stage.state())).findFirst().orElse(null);
     }
 
