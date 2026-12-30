@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -256,6 +257,17 @@ public class LearningRepository {
             where m.fieldId = :id
             order by m.sortNo, m.id
             """, BusinessModule.class, Map.of("id", fieldId));
+    }
+
+    public Map<Long, String> courseTitles(Collection<Long> courseIds) {
+        return query("""
+            select c.id, r.title
+            from Course c, CourseRevision r
+            where c.id in :ids
+              and r.id = coalesce(c.publishedRevisionId,
+                  (select max(x.id) from CourseRevision x where x.courseId = c.id))
+            """, Object[].class, Map.of("ids", courseIds)).stream()
+            .collect(Collectors.toMap(row -> (Long) row[0], row -> (String) row[1]));
     }
 
     public List<CourseRevision> revisions(Long courseId) {

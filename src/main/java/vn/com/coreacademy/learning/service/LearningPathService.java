@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
+import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathCourseAction;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathCourseBlock;
 import vn.com.coreacademy.learning.constants.LearningCodes.PathStageState;
@@ -44,8 +45,8 @@ public class LearningPathService {
     private final LearningIdentityService identity;
 
     public List<PathSummary> mine() {
-        Actor actor = learner();
-        return details(actor, visiblePaths(actor)).stream()
+        Person person = learner();
+        return details(person, visiblePaths(person)).stream()
             .map(path -> new PathSummary(path.pathId(), path.name(), path.audience(), path.state(),
                 path.requiredDone(), path.requiredTotal(), openStage(path.stages()) == null ? null
                     : openStage(path.stages()).name(), path.own()))
@@ -53,36 +54,43 @@ public class LearningPathService {
     }
 
     public PathDetail get(Long pathId) {
-        Actor actor = learner();
-        List<PathRow> visible = visiblePaths(actor).stream().filter(path -> path.pathId().equals(pathId)).toList();
+        Person person = learner();
+        List<PathRow> visible = visiblePaths(person).stream().filter(path -> path.pathId().equals(pathId)).toList();
         if (visible.isEmpty()) {
             throw new BusinessException(LearningResponseCode.NOT_FOUND);
         }
-        return details(actor, visible).get(0);
+        return details(person, visible).get(0);
     }
 
-    private Actor learner() {
+    /**
+     * Lộ trình một người đang theo hoặc đã xong, đúng như chính họ thấy; bỏ lộ trình họ chỉ được xem tham khảo. Không
+     * kiểm quyền: bên gọi phải xác nhận trước rằng caller được xem người này.
+     */
+    List<PathDetail> followedBy(Person person) {
+        return details(person, visiblePaths(person).stream().filter(PathRow::own).toList());
+    }
+
+    private Person learner() {
         Actor actor = access.actor();
         access.requireLearner(actor);
-        return actor;
+        return actor.person();
     }
 
-    private List<PathRow> visiblePaths(Actor actor) {
-        return actor.person().orgId() == null ? List.of()
-            : paths.visible(actor.person().orgId(), actor.person().id());
+    private List<PathRow> visiblePaths(Person person) {
+        return person.orgId() == null ? List.of() : paths.visible(person.orgId(), person.id());
     }
 
-    private List<PathDetail> details(Actor actor, List<PathRow> rows) {
+    private List<PathDetail> details(Person person, List<PathRow> rows) {
         if (rows.isEmpty()) {
             return List.of();
         }
         List<Long> ids = rows.stream().map(PathRow::pathId).toList();
-        Long orgId = actor.person().orgId();
+        Long orgId = person.orgId();
         Map<Long, List<PathCourse>> courses = paths
-            .courses(ids, actor.person().id(), orgId, identity.activeAncestorIds(orgId)).stream()
+            .courses(ids, person.id(), orgId, identity.activeAncestorIds(orgId)).stream()
             .collect(Collectors.groupingBy(CourseRow::stageId,
                 Collectors.mapping(LearningPathService::course, Collectors.toList())));
-        Map<Long, List<StageRow>> stages = paths.stages(ids, actor.person().id()).stream()
+        Map<Long, List<StageRow>> stages = paths.stages(ids, person.id()).stream()
             .collect(Collectors.groupingBy(StageRow::pathId));
         Instant now = Instant.now();
         return rows.stream().map(row -> detail(row, stages.getOrDefault(row.pathId(), List.of()), courses, now))
@@ -169,7 +177,8 @@ public class LearningPathService {
             .map(PathCourse::courseId).orElse(null);
     }
 
-    private static PathStage openStage(List<PathStage> stages) {
+    /** Chặng đang mở đầu tiên; null khi chưa mở chặng nào tiếp theo hoặc đã xong lộ trình. */
+    static PathStage openStage(List<PathStage> stages) {
         return stages.stream().filter(stage -> PathStageState.OPEN.equals(stage.state())).findFirst().orElse(null);
     }
 

@@ -17,6 +17,10 @@ public record LearningReportFilter(@Size(max = 100) String q, @Size(max = 20) St
         return enrolledBetween(null, null);
     }
 
+    public static LearningReportFilter inState(String status, Boolean overdue) {
+        return new LearningReportFilter(null, null, null, null, null, null, null, status, overdue, null, null);
+    }
+
     public static LearningReportFilter enrolledBetween(Instant from, Instant to) {
         return new LearningReportFilter(null, null, null, null, null, null, null, null, null, from, to);
     }

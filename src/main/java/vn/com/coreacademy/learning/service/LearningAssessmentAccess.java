@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +18,9 @@ import vn.com.coreacademy.common.exception.BusinessException;
 import vn.com.coreacademy.identity.constants.RoleCodes;
 import vn.com.coreacademy.identity.dto.RoleGrant;
 import vn.com.coreacademy.identity.service.LearningIdentityService;
+import vn.com.coreacademy.identity.service.LearningIdentityService.Account;
 import vn.com.coreacademy.identity.service.LearningIdentityService.Actor;
+import vn.com.coreacademy.identity.service.LearningIdentityService.Person;
 import vn.com.coreacademy.learning.constants.LearningCodes.ActivitySource;
 import vn.com.coreacademy.learning.constants.LearningCodes.LessonType;
 import vn.com.coreacademy.learning.constants.LearningCodes.ProgressStatus;
@@ -30,11 +33,13 @@ import vn.com.coreacademy.learning.entity.LessonProgress;
 import vn.com.coreacademy.learning.entity.TrainingProgram;
 import vn.com.coreacademy.learning.exception.LearningResponseCode;
 import vn.com.coreacademy.learning.repository.LearningRepository;
+import vn.com.coreacademy.security.SecurityContextUtils;
 
 /**
  * Adapter công khai để module Assessment kiểm tra quyền trên khóa học và lần học mà không truy cập repository
  * Learning trực tiếp. Quyền quản lý và điều kiện được học dùng đúng policy của Learning.
  */
+@Slf4j
 @Service
 @Transactional(readOnly = true)
 @RequiredArgsConstructor
@@ -84,6 +89,11 @@ public class LearningAssessmentAccess {
 
     /** Phạm vi đọc báo cáo: global, hoặc tập đơn vị (gồm cây con active) và nhóm được phép xem. */
     public record ReportScope(boolean global, Set<Long> orgIds, Set<Long> teamIds) {
+        /** Theo nơi làm việc hiện tại; người chưa có đơn vị và nhóm chỉ thuộc phạm vi toàn hệ thống. */
+        boolean includes(Person person) {
+            return global || person.orgId() != null && orgIds.contains(person.orgId())
+                || person.teamId() != null && teamIds.contains(person.teamId());
+        }
     }
 
     public Actor actor() {
@@ -137,6 +147,34 @@ public class LearningAssessmentAccess {
         return new ReportScope(global, Set.copyOf(orgs), Set.copyOf(teams));
     }
 
+    /**
+     * Người mà caller được tra cứu từng người một (Phạm vi phụ trách): cùng grant với báo cáo, nhưng xét đơn vị và nhóm
+     * HIỆN TẠI của người đó, không phải lúc ghi danh như báo cáo. Đã qua kiểm tra này thì được xem toàn bộ việc học của
+     * họ. Không có quyền báo cáo trả 403; mã không tồn tại và người ngoài phạm vi trả cùng một lỗi để không xác nhận mã
+     * cán bộ nào có thật.
+     */
+    public Account requireOverseenPerson(String userId) {
+        ReportScope scope;
+        try {
+            scope = reportScope();
+        } catch (AccessDeniedException exception) {
+            logRefusedLookup("NO_REPORT_GRANT");
+            throw exception;
+        }
+
+        Account account = identity.account(userId).orElse(null);
+        if (account == null || !scope.includes(account.person())) {
+            logRefusedLookup(account == null ? "UNKNOWN_PERSON" : "OUT_OF_SCOPE");
+            throw new BusinessException(LearningResponseCode.NOT_FOUND);
+        }
+        return account;
+    }
+
+    /** Không ghi mã được hỏi: log không được trở thành danh sách ai đã bị tra cứu. */
+    private static void logRefusedLookup(String reason) {
+        log.warn("Learner lookup refused callerId={} reason={}", SecurityContextUtils.getUserId(), reason);
+    }
+
     /** Đơn vị lọc báo cáo kèm cây con active; đơn vị không tồn tại/ngưng trả lỗi không tìm thấy. */
     public Set<Long> orgTree(Long orgId) {
         return identity.activeOrgIds(orgId, true);
@@ -148,6 +186,11 @@ public class LearningAssessmentAccess {
 
     public Map<Long, String> teamNames(Collection<Long> ids) {
         return ids.isEmpty() ? Map.of() : identity.teamNames(ids);
+    }
+
+    /** Tên khóa theo bản đang mở; khóa chưa xuất bản lấy bản mới nhất. */
+    public Map<Long, String> courseTitles(Collection<Long> ids) {
+        return ids.isEmpty() ? Map.of() : repository.courseTitles(ids);
     }
 
     /** Caller phải có quyền quản lý khóa theo role/scope hiện tại (cùng quy tắc với biên soạn khóa học). */

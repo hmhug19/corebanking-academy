@@ -51,6 +51,7 @@ public class AssessmentReportService {
     private static final Set<String> QUESTION_SORTS = Set.of("questionId", "timesServed", "wrongPercent");
     private static final Set<String> ATTEMPT_STATUSES = Set.of(AttemptStatus.IN_PROGRESS, AttemptStatus.SUBMITTED,
         AttemptStatus.AUTO_SUBMITTED, AttemptStatus.VOIDED);
+    private static final Set<String> GRADED_STATUSES = Set.of(AttemptStatus.SUBMITTED, AttemptStatus.AUTO_SUBMITTED);
     private static final Set<String> LEARNER_STATUSES = Set.of(LearnerStatus.NOT_STARTED, LearnerStatus.IN_PROGRESS,
         LearnerStatus.FAILED, LearnerStatus.PASSED);
     private static final BigDecimal HUNDRED = new BigDecimal("100");
@@ -87,6 +88,28 @@ public class AssessmentReportService {
                                                                  Boolean passed, int page, int size, String sort) {
         return PageResponse.from(results(filter, userId, status, passed, PageQuery.of(page, size, sort,
             RESULT_SORTS)));
+    }
+
+    /**
+     * Mọi lượt thi của một người trong Phạm vi phụ trách của caller. Quyền xét theo nơi người đó đang làm việc nên
+     * không giới hạn theo đơn vị/nhóm lúc thi như các báo cáo.
+     */
+    public PageResponse<AssessmentViews.LearnerAttempt> attemptsOf(String userId, int page, int size) {
+        String learnerId = learning.requireOverseenPerson(userId).person().id();
+        Criteria everyAttempt = new Criteria(true, Set.of(), Set.of(), null, null, null, null, learnerId, null, null);
+        Page<AssessmentViews.ResultRowData> rows = reports.results(everyAttempt, null, null,
+            PageQuery.of(page, size, "startedAt,desc", RESULT_SORTS));
+        Map<Long, String> courses = learning.courseTitles(rows.stream().map(AssessmentViews.ResultRowData::courseId)
+            .distinct().toList());
+
+        return PageResponse.from(rows.map(row -> {
+            // Lượt bị hủy sau khi chấm vẫn giữ điểm trong DB nhưng điểm đó không còn giá trị.
+            boolean graded = GRADED_STATUSES.contains(row.status());
+            return new AssessmentViews.LearnerAttempt(row.attemptId(), row.quizTitle(), courses.get(row.courseId()),
+                row.attemptNo(), row.status(), row.startedAt(), row.submittedAt(),
+                graded ? row.correctCount() : null, row.totalQuestions(), graded ? row.scorePercent() : null,
+                graded ? row.passed() : null);
+        }));
     }
 
     public PageResponse<AssessmentViews.ReportLearnerRow> learners(Filter filter, String learnerStatus, int page,

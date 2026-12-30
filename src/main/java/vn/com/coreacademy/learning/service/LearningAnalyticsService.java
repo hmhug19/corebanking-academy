@@ -146,14 +146,18 @@ public class LearningAnalyticsService {
 
     private Criteria reportCriteria(LearningReportFilter filter) {
         ReportScope scope = reportAccess.reportScope();
-        if (filter.status() != null && !ProgressStatus.SEARCHABLE_VALUES.contains(filter.status())) {
-            throw BusinessException.validation("status", "INVALID_VALUE", "Trạng thái học tập chưa hợp lệ.");
-        }
+        requireSearchableStatus(filter.status());
         if (filter.from() != null && filter.to() != null && !filter.from().isBefore(filter.to())) {
             throw BusinessException.validation("to", "INVALID_VALUE", "Thời điểm kết thúc phải sau thời điểm bắt đầu.");
         }
         Set<Long> orgs = filter.orgId() == null ? Set.of() : reportAccess.orgTree(filter.orgId());
         return new Criteria(filter, scope, orgs, null, null, Set.of(), null);
+    }
+
+    static void requireSearchableStatus(String status) {
+        if (status != null && !ProgressStatus.SEARCHABLE_VALUES.contains(status)) {
+            throw BusinessException.validation("status", "INVALID_VALUE", "Trạng thái học tập chưa hợp lệ.");
+        }
     }
 
     private Page<LearningAnalytics.EnrollmentRow> withNames(Page<LearningAnalytics.Enrollment> rows) {
