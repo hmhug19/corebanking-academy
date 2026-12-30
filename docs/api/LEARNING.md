@@ -1505,7 +1505,8 @@ vẫn còn lượt học cũ.
 
 `counts` có courses/completed/inProgress/notStarted/overdue, mỗi khóa đếm một lần theo cycle hiện hành như báo cáo;
 `overdue` trùng với inProgress và notStarted. Kiểm tra nằm ở `LearningAssessmentAccess.requireOverseenPerson`; module
-khác cần tra cứu từng người phải dùng đúng hàm này. Lần bị từ chối ghi log mã người gọi và lý do, không ghi mã được hỏi.
+khác cần tra cứu từng người phải dùng đúng hàm này. Lần bị từ chối ghi log mã người gọi và lý do;
+log request chung vẫn ghi đường dẫn nên có mã được hỏi.
 
 `paths` là các lộ trình người đó đang theo hoặc đã xong, tính bằng đúng mã của `/me/learning/paths` nên khớp với màn
 của học viên; bỏ lộ trình chỉ được xem tham khảo, đã rút hoặc đã dừng vì rời nhóm. `currentStageName` là null khi đã
